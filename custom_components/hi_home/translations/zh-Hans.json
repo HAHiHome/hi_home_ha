@@ -45,7 +45,7 @@
       "invalid_discovery": "未能从电视的广播信息中获取 IP 地址或设备标识。",
       "not_supported": "该电视未在广播的端口上提供 HiHome 服务。",
       "device_updated": "设备绑定成功：{name} 此前已绑定，已将地址更新为 {host}，正在重新连接。",
-      "device_already_bound": "设备绑定成功：{name} 此前已绑定在 {host}，无需重复添加。"
+      "device_already_bound": "当前已绑定 {name}，无需重复添加。"
     }
   },
   "services": {

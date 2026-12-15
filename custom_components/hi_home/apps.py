@@ -9,8 +9,8 @@
 
 数据流：
   TVRemote 建连成功 → AppListManager.async_request_apps()
-    → publish /hisense_home_ha/tv/homelink_cmd/actions/getapps
-    → TVMQTTClient 收到 /hisense_home_ha/smart_box/homelink/data/apps
+    → publish /hi_home_ha/tv/homelink_cmd/actions/getapps
+    → TVMQTTClient 收到 /hi_home_ha/smart_box/homelink/data/apps
     → AppListManager.async_handle_message() 解析 + 落盘图标 + 通知订阅者
     → TVMediaPlayer 刷新 source_list / 重写仪表盘应用宫格
 
@@ -470,13 +470,13 @@ class AppListManager:
         if topic == MQTT_TOPIC_APPS:
             return True
         parts = topic.rstrip("/").split("/")
-        # 契约 topic: /hisense_home_ha/smart_box/homelink/data/apps
-        # 变体只需满足"末段是 apps 且仍在 /hisense_home_ha/smart_box 子树下"，
+        # 契约 topic: /hi_home_ha/smart_box/homelink/data/apps
+        # 变体只需满足"末段是 apps 且仍在 /hi_home_ha/smart_box 子树下"，
         # 不锁死 device_id 插在第几段。
         return (
             len(parts) >= 6
             and parts[0] == ""
-            and parts[1] == "hisense_home_ha"
+            and parts[1] == "hi_home_ha"
             and parts[2] == "smart_box"
             and parts[-1] == "apps"
         )

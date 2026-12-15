@@ -235,7 +235,7 @@ async def async_verify_pin_and_fetch_device_id(
 
     绑定流程的唯一握手入口：CONNECT 阶段由电视端 Broker 完成 mutual TLS +
     用户名/密码认证，认证失败等价于 PIN 错误；认证通过后再订阅
-    `/hisense_home_ha/smart_box/#` 并发布 getdeviceinfo，等 timeout 秒回包。
+    `/hi_home_ha/smart_box/#` 并发布 getdeviceinfo，等 timeout 秒回包。
 
     返回值 (pin_ok, device_id)：
       - (False, None)：证书缺失 / 连不上 / 认证失败 —— 对应 invalid_pin
@@ -439,7 +439,7 @@ class TVMQTTClient:
 
         # ── 连接成功，执行后续初始化 ──
 
-        # 订阅入站主题：只订阅 /hisense_home_ha/smart_box/# 一棵子树
+        # 订阅入站主题：只订阅 /hi_home_ha/smart_box/# 一棵子树
         #   data/deviceinfo —— getdeviceinfo 的回包（本层解析后缓存，不进业务回调）
         #   data/apps     —— 应用列表回推（唯一有业务消费者的主题）
         # 用一层通配而不是两条精确 topic，是为了兼容电视端"带 device_id"的变体；

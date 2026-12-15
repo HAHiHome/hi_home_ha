@@ -66,32 +66,32 @@ MQTT_TLS_CA_FILENAME = "certificate.pem"
 MQTT_TLS_CERT_FILENAME = "client.pem"
 MQTT_TLS_KEY_FILENAME = "client.pem"  # 证书和私钥合并存储
 
-# ── MQTT Topic 契约（2026-12 新指令集，前缀统一为 /hisense_home_ha）──
+# ── MQTT Topic 契约（2026-12 新指令集，前缀统一为 /hi_home_ha）──
 # 所有 topic 都不含 device_id：MQTT Broker 内嵌在每台电视内部，一条 TCP 连接
 # 天然只对应一台电视，多台电视靠各自的 config entry / 连接隔离，不存在歧义。
 #
 # HA → 电视（发布，QoS 0）
 #   下发按键（payload 为按键名，如 KEY_OK）
-MQTT_TOPIC_COMMAND = "/hisense_home_ha/tv/homelink_cmd/actions/sendkey"
+MQTT_TOPIC_COMMAND = "/hi_home_ha/tv/homelink_cmd/actions/sendkey"
 #   遗嘱（仅 HA 异常断连时由电视端 Broker 代发 CLOSE）
-MQTT_TOPIC_LASTWILL = "/hisense_home_ha/tv/homelink_cmd/actions/lastwill"
+MQTT_TOPIC_LASTWILL = "/hi_home_ha/tv/homelink_cmd/actions/lastwill"
 #   请求应用列表
-MQTT_TOPIC_GETAPPS = "/hisense_home_ha/tv/homelink_cmd/actions/getapps"
+MQTT_TOPIC_GETAPPS = "/hi_home_ha/tv/homelink_cmd/actions/getapps"
 #   启动应用（{"type": "package", "id": "<包名>"}）
-MQTT_TOPIC_LAUNCHAPP = "/hisense_home_ha/tv/homelink_cmd/actions/launchapp"
+MQTT_TOPIC_LAUNCHAPP = "/hi_home_ha/tv/homelink_cmd/actions/launchapp"
 #   请求电视端 deviceId（仅记录与排障，不参与 topic 路由）
 #   2026-12-10 收成单条：电视端已切到 getdeviceinfo，不再补发老 getdeviceId；
 #   回包侧仍同时认 data/deviceinfo 与 data/deviceId，见 mqtt.is_device_id_topic
-MQTT_TOPIC_GET_DEVICE_ID = "/hisense_home_ha/tv/homelink_cmd/actions/getdeviceinfo"
+MQTT_TOPIC_GET_DEVICE_ID = "/hi_home_ha/tv/homelink_cmd/actions/getdeviceinfo"
 #
 # 电视 → HA（订阅，QoS 0）
 #   电视端 deviceId（非 JSON：2 字节不固定前缀 + 16 位十六进制标识）
-MQTT_TOPIC_DEVICE_ID = "/hisense_home_ha/smart_box/homelink/data/deviceinfo"
+MQTT_TOPIC_DEVICE_ID = "/hi_home_ha/smart_box/homelink/data/deviceinfo"
 #   应用列表（{"type": "0"|"1", "apps": [{"name", "package", "icon"}]}）
-MQTT_TOPIC_APPS = "/hisense_home_ha/smart_box/homelink/data/apps"
+MQTT_TOPIC_APPS = "/hi_home_ha/smart_box/homelink/data/apps"
 # 实际订阅用一层通配：既命中上面两条契约 topic，也兼容电视端带 device_id 的变体
 # （device_id 段位置未定，订阅整棵 smart_box 子树最稳），且不会收到本端自己的下发 topic
-MQTT_TOPIC_UPLINK_WILDCARD = "/hisense_home_ha/smart_box/#"
+MQTT_TOPIC_UPLINK_WILDCARD = "/hi_home_ha/smart_box/#"
 
 # deviceId 请求 payload（空对象）与等待回包的时长 / 次数
 MQTT_GET_DEVICE_ID_PAYLOAD = "{}"

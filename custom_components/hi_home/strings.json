@@ -45,7 +45,7 @@
       "invalid_discovery": "Could not obtain the IP address or device identifier from the TV's broadcast information.",
       "not_supported": "This TV does not provide the HiHome service on the broadcast port.",
       "device_updated": "Device bound: {name} was already bound, and its address has been updated to {host}. Reconnecting.",
-      "device_already_bound": "Device bound: {name} is already bound at {host}, so there is no need to add it again."
+      "device_already_bound": "Currently bound: {name}. No need to add it again."
     }
   },
   "services": {

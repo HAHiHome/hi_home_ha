@@ -107,7 +107,7 @@ def parse_txt_port(properties: Any, fallback: int = MQTT_PORT) -> int:
 
 
 def parse_service_name(name: str) -> str:
-    """服务实例名 "Hisense TV-3f9a2c._hitv-homelink-mqtt._tcp.local." → 实例名."""
+    """服务实例名 "HiHome TV-3f9a2c._hitv-homelink-mqtt._tcp.local." → 实例名."""
     label = str(name).split(".", 1)[0].strip()
     return label or str(name)
 
