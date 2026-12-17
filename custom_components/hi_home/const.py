@@ -122,61 +122,31 @@ APP_LIST_POLL_INTERVAL = 60
 APP_ICON_DIR = "hi_home/apps"
 APP_ICON_URL_PREFIX = "/local/hi_home/apps"
 
-# 遥控器圆盘图片资源落盘位置：<config>/www/hi_home/remote
+# 遥控器图标资源落盘位置：<config>/www/hi_home/remote
+# 图标为 03 Res 提供的 60x60 透明底字形，按钮底色/按压态由前端 CSS 绘制。
 REMOTE_IMAGE_DIR = "hi_home/remote"
 REMOTE_IMAGE_URL_PREFIX = "/local/hi_home/remote"
-REMOTE_IMAGE_NORMAL = "control_normal.png"
-REMOTE_IMAGE_UP = "control_up.png"
-REMOTE_IMAGE_DOWN = "control_down.png"
-REMOTE_IMAGE_LEFT = "control_left.png"
-REMOTE_IMAGE_RIGHT = "control_right.png"
-REMOTE_IMAGE_CENTER = "control_center.png"
-REMOTE_IMAGE_PAGE = "control_page.png"
-
-# 功能键圆形图标（normal / pressed）
-REMOTE_IMAGE_BACK_NORMAL = "back_normal.png"
-REMOTE_IMAGE_BACK_PRESSED = "back_pressed.png"
-REMOTE_IMAGE_HOME_NORMAL = "home_normal.png"
-REMOTE_IMAGE_HOME_PRESSED = "home_pressed.png"
-REMOTE_IMAGE_SIGNAL_NORMAL = "signal_normal.png"
-REMOTE_IMAGE_SIGNAL_PRESSED = "signal_pressed.png"
-REMOTE_IMAGE_SHUT_DOWN_NORMAL = "shut_down_normal.png"
-REMOTE_IMAGE_SHUT_DOWN_PRESSED = "shut_down_pressed.png"
-REMOTE_IMAGE_SETTINGS_NORMAL = "settings_normal.png"
-REMOTE_IMAGE_SETTINGS_PRESSED = "settings_pressed.png"
-REMOTE_IMAGE_MENU_NORMAL = "menu_normal.png"
-REMOTE_IMAGE_MENU_PRESSED = "menu_pressed.png"
-
-# 音量 pill 状态图
-REMOTE_IMAGE_VOLUME_NORMAL = "volume_normal.png"
-REMOTE_IMAGE_VOLUME_MUTE = "volume_mute.png"
-REMOTE_IMAGE_VOLUME_MINUS = "volume_m.png"
-REMOTE_IMAGE_VOLUME_PLUS = "volume_p.png"
+REMOTE_IMAGE_POWER = "ic_power.png"
+REMOTE_IMAGE_SOURCE = "ic_source.png"
+REMOTE_IMAGE_SETTINGS = "ic_settings.png"
+REMOTE_IMAGE_BACK = "ic_back.png"
+REMOTE_IMAGE_HOME = "ic_home.png"
+REMOTE_IMAGE_MENU = "ic_menu.png"
+REMOTE_IMAGE_OK = "ic_ok.png"
+REMOTE_IMAGE_VOLUME_MINUS = "ic_volume_minus.png"
+REMOTE_IMAGE_VOLUME_MUTE = "ic_volume_mute.png"
+REMOTE_IMAGE_VOLUME_PLUS = "ic_volume_plus.png"
 
 REMOTE_IMAGES = (
-    REMOTE_IMAGE_NORMAL,
-    REMOTE_IMAGE_UP,
-    REMOTE_IMAGE_DOWN,
-    REMOTE_IMAGE_LEFT,
-    REMOTE_IMAGE_RIGHT,
-    REMOTE_IMAGE_CENTER,
-    # REMOTE_IMAGE_PAGE 已弃用：新版遥控器去掉 control_page.png 背景图，
-    # 按钮直接浮在视图背景上，避免自带阴影/圆角与主题冲突。
-    REMOTE_IMAGE_BACK_NORMAL,
-    REMOTE_IMAGE_BACK_PRESSED,
-    REMOTE_IMAGE_HOME_NORMAL,
-    REMOTE_IMAGE_HOME_PRESSED,
-    REMOTE_IMAGE_SIGNAL_NORMAL,
-    REMOTE_IMAGE_SIGNAL_PRESSED,
-    REMOTE_IMAGE_SHUT_DOWN_NORMAL,
-    REMOTE_IMAGE_SHUT_DOWN_PRESSED,
-    REMOTE_IMAGE_SETTINGS_NORMAL,
-    REMOTE_IMAGE_SETTINGS_PRESSED,
-    REMOTE_IMAGE_MENU_NORMAL,
-    REMOTE_IMAGE_MENU_PRESSED,
-    REMOTE_IMAGE_VOLUME_NORMAL,
-    REMOTE_IMAGE_VOLUME_MUTE,
+    REMOTE_IMAGE_POWER,
+    REMOTE_IMAGE_SOURCE,
+    REMOTE_IMAGE_SETTINGS,
+    REMOTE_IMAGE_BACK,
+    REMOTE_IMAGE_HOME,
+    REMOTE_IMAGE_MENU,
+    REMOTE_IMAGE_OK,
     REMOTE_IMAGE_VOLUME_MINUS,
+    REMOTE_IMAGE_VOLUME_MUTE,
     REMOTE_IMAGE_VOLUME_PLUS,
 )
 

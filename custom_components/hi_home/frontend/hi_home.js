@@ -7,7 +7,7 @@
  *   # 可选：如果 media_player 实体 ID 不是简单的 remote. → media_player. 替换
  *   # media_player: media_player.hitv_xxxx
  */
-const HTV_IMG_VER = "v2";
+const HTV_IMG_VER = "v3";
 const htvImg = (name) => `/local/hi_home/remote/${name}.png?${HTV_IMG_VER}`;
 
 // 页签选中态记忆：同一浏览器再次打开仪表盘时停留在上次的页签
@@ -105,6 +105,8 @@ class HiHomeRemoteCard extends HTMLElement {
     this._wrapper = null;
     this._appsSignature = "";
     this._activeTab = "remote";
+    this._resizeObserver = null;
+    this._onWindowResize = () => this._applyFullBleed();
     try {
       const saved = window.localStorage.getItem(HTV_TAB_STORAGE_KEY);
       if (saved === "apps" || saved === "remote") this._activeTab = saved;
@@ -151,6 +153,74 @@ class HiHomeRemoteCard extends HTMLElement {
     } catch (err) {
       this._renderError(err, "connectedCallback");
     }
+    window.addEventListener("resize", this._onWindowResize);
+    requestAnimationFrame(() => {
+      this._applyFullBleed();
+      this._setupFullBleedObserver();
+    });
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener("resize", this._onWindowResize);
+    if (this._resizeObserver) {
+      this._resizeObserver.disconnect();
+      this._resizeObserver = null;
+    }
+  }
+
+  /** 找到 HA 的视图容器（hui-view），用于让背景平铺整个内容区域. */
+  _findViewElement() {
+    let el = this;
+    while (el) {
+      if (el.tagName === "HUI-VIEW" || el.tagName === "HUI-SECTIONS-VIEW") return el;
+      const root = el.getRootNode && el.getRootNode();
+      if (root && root.host) {
+        el = root.host;
+      } else {
+        el = el.parentElement;
+      }
+    }
+    return null;
+  }
+
+  /** 让卡片背景铺满整个视图宽度和高度，去掉 HA sections 卡片的外边距和圆角感. */
+  _applyFullBleed() {
+    const view = this._findViewElement();
+    const wrapper = this._wrapper;
+    if (!view || !wrapper) return;
+    const vr = view.getBoundingClientRect();
+    if (!vr.width) return;
+    // 用 fixed 脱离 sections 卡片流，铺满标题栏下方到视口底部的整个内容区；
+    // 不能依赖 view 自身高度（会被内容撑大并与 ResizeObserver 形成正反馈）。
+    const viewHeight = Math.max(0, Math.round(window.innerHeight - vr.top));
+    if (!viewHeight) return;
+    wrapper.style.position = "fixed";
+    wrapper.style.left = `${Math.round(vr.left)}px`;
+    wrapper.style.top = `${Math.round(vr.top)}px`;
+    wrapper.style.width = `${Math.round(vr.width)}px`;
+    wrapper.style.height = `${viewHeight}px`;
+    wrapper.style.overflowY = "auto";
+    wrapper.style.zIndex = "1";
+  }
+
+  /** 拦截 Safari/iOS 的双指缩放手势（gesture 事件 + 多指 touchmove）。 */
+  _preventZoom(el) {
+    const blockMultiTouch = (e) => {
+      if (e.touches && e.touches.length > 1) e.preventDefault();
+    };
+    el.addEventListener("touchstart", blockMultiTouch, { passive: false });
+    el.addEventListener("touchmove", blockMultiTouch, { passive: false });
+    el.addEventListener("gesturestart", (e) => e.preventDefault(), { passive: false });
+    el.addEventListener("gesturechange", (e) => e.preventDefault(), { passive: false });
+  }
+
+  _setupFullBleedObserver() {
+    if (!window.ResizeObserver) return;
+    const view = this._findViewElement();
+    if (!view) return;
+    if (this._resizeObserver) this._resizeObserver.disconnect();
+    this._resizeObserver = new ResizeObserver(() => this._applyFullBleed());
+    this._resizeObserver.observe(view);
   }
 
   _renderError(err, where) {
@@ -187,31 +257,39 @@ class HiHomeRemoteCard extends HTMLElement {
         user-select: none;
         -webkit-touch-callout: none;
         -webkit-tap-highlight-color: transparent;
+        /* 禁止 iPad/Safari 双击放大与双指缩放手势 */
+        touch-action: manipulation;
       }
       .htv-remote {
         display: flex;
         flex-direction: column;
         align-items: center;
-        gap: var(--htv-gap);
-        padding: 20px 16px 28px;
+        gap: 0;
+        padding: 23px 16px calc(28px + env(safe-area-inset-bottom, 0px));
         font-family: var(--paper-font-body1_-_font-family, inherit);
         color: var(--htv-text);
-        /* 去掉 control_page.png 背景图，避免自带阴影/圆角；遥控器按钮直接浮在视图背景上 */
-        background: transparent;
+        touch-action: manipulation;
+        /* 设计稿背景直接写在卡片自身，不依赖 HA 主题；半透明按钮叠加在浅色渐变上呈现玻璃质感 */
+        background: linear-gradient(180deg, #DAE2E6 0%, #CAD4D6 100%);
         border-radius: 0;
-        min-height: 560px;
+        box-sizing: border-box;
       }
       .htv-row {
         display: flex;
         justify-content: space-between;
         align-items: flex-start;
         width: 100%;
-        max-width: 360px;
-        gap: 12px;
+        max-width: 303px;
+        gap: 0;
       }
-      .htv-row-2 {
-        justify-content: center;
-        gap: 32px;
+      .htv-row-volume {
+        margin-bottom: 40px;
+      }
+      .htv-row-top {
+        margin-bottom: 39px;
+      }
+      .htv-row-bottom {
+        margin-top: 45px;
       }
       .htv-cell {
         display: flex;
@@ -219,53 +297,60 @@ class HiHomeRemoteCard extends HTMLElement {
         align-items: center;
         /* 图标与文字的间距完全由 .htv-label 的 margin 控制，这里不留额外间隙 */
         gap: 0;
-        flex: 1;
+        flex: 0 0 auto;
+      }
+      .htv-row-volume .htv-cell {
+        width: 100%;
       }
       .htv-img-btn {
         position: relative;
-        width: 64px;
-        height: 64px;
+        width: 51px;
+        height: 51px;
         border-radius: 50%;
-        border: none;
-        background: transparent;
+        border: 1px solid #FFFFFF;
+        background: rgba(255, 255, 255, 0.60);
+        box-shadow: 0 6px 20px 0 rgba(0, 0, 0, 0.15);
         padding: 0;
         cursor: pointer;
+        touch-action: manipulation;
         -webkit-tap-highlight-color: transparent;
-        transition: transform 0.06s ease;
+        transition: transform 0.08s ease, background 0.08s ease;
       }
       .htv-img-btn:active, .htv-img-btn.active {
-        transform: scale(0.96);
+        transform: scale(0.94);
+        background: rgba(255, 255, 255, 0.82);
       }
-      /* 素材已裁紧并对齐：圆形占画布 92%，normal/pressed 渲染尺寸一致，
-         直接 100% 铺满按钮即可，不会在按钮里留下空白把文字推远。 */
+      /* 素材为 03 Res 提供的 60x60 透明底字形，按钮底色与阴影由 CSS 绘制 */
       .htv-img-btn img {
         position: absolute;
-        top: 0;
-        right: 0;
-        bottom: 0;
-        left: 0;
-        width: 100%;
-        height: 100%;
+        top: 50%;
+        left: 50%;
+        width: 30px;
+        height: 30px;
+        transform: translate(-50%, -50%);
         object-fit: contain;
         display: block;
         pointer-events: none;
+        transition: transform 0.08s ease, opacity 0.08s ease;
+      }
+      .htv-img-btn.active img {
+        transform: translate(-50%, -50%) scale(0.9);
+        opacity: 0.72;
       }
       .htv-label {
-        font-size: 0.8rem;
-        /* 收掉行高带来的上下留白，紧贴图标下沿 */
-        line-height: 1;
-        margin-top: 6px;
-        color: var(--htv-muted);
+        font-size: 12px;
+        line-height: 16.5px;
+        margin-top: 5px;
+        color: #666666;
         text-align: center;
         white-space: nowrap;
-        text-shadow: 0 1px 2px rgba(255,255,255,0.8);
       }
       /* 顶部页签：遥控器 / 应用，切换时只显示一个面板，避免上下滑动 */
       .htv-tabs {
         display: flex;
         width: 100%;
-        max-width: 360px;
-        border-bottom: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
+        max-width: 303px;
+        margin-bottom: 24px;
       }
       .htv-tabs[hidden] {
         display: none;
@@ -273,76 +358,81 @@ class HiHomeRemoteCard extends HTMLElement {
       .htv-tab {
         flex: 1;
         position: relative;
-        padding: 10px 0 8px;
+        padding: 0 0 9px;
         border: none;
         background: transparent;
-        color: var(--htv-muted);
+        color: #404242;
         font-family: inherit;
-        font-size: 0.95rem;
+        font-size: 17px;
+        line-height: 24px;
+        font-weight: 400;
+        text-align: center;
         cursor: pointer;
+        touch-action: manipulation;
         -webkit-tap-highlight-color: transparent;
       }
       .htv-tab.active {
-        color: var(--htv-text);
+        color: #404242;
         font-weight: 500;
       }
       .htv-tab.active::after {
         content: "";
         position: absolute;
-        left: 30%;
-        right: 30%;
+        left: 50%;
         bottom: 0;
-        height: 2px;
-        border-radius: 2px;
-        background: var(--accent-color, var(--htv-text));
+        width: 18px;
+        height: 3px;
+        transform: translateX(-50%);
+        border-radius: 3px;
+        background: #404242;
       }
       .htv-pane {
         display: flex;
         flex-direction: column;
         align-items: center;
-        gap: var(--htv-gap);
+        gap: 0;
         width: 100%;
       }
       .htv-pane[hidden] {
         display: none;
       }
-      /* 应用宫格：5 列。列间距收到 8px（原来是 12px）换出第五列的宽度，
-         行间距保持 14px，避免上下两行图标显得拥挤。 */
+      /* 应用宫格：4 列，图标 60px，行距 30px（对齐 02 Layout 设计稿） */
       .htv-apps {
         width: 100%;
-        max-width: 400px;
+        max-width: 321px;
         display: grid;
-        grid-template-columns: repeat(5, 1fr);
-        column-gap: 8px;
-        row-gap: 14px;
+        grid-template-columns: repeat(4, 60px);
+        justify-content: space-between;
+        column-gap: 0;
+        row-gap: 30px;
       }
       .htv-app {
         display: flex;
         flex-direction: column;
         align-items: center;
-        gap: 6px;
+        gap: 5px;
         background: transparent;
         border: none;
         padding: 0;
         cursor: pointer;
+        touch-action: manipulation;
         -webkit-tap-highlight-color: transparent;
         transition: transform 0.06s ease;
       }
       .htv-app:active, .htv-app.active {
         transform: scale(0.94);
       }
-      /* 5 列时单格约 72px，图标略缩到 52px 才不会顶到相邻列 */
       .htv-app-icon {
-        width: 52px;
-        height: 52px;
+        width: 60px;
+        height: 60px;
         border-radius: 15px;
         object-fit: cover;
         display: block;
       }
       .htv-app-name {
-        font-size: 0.75rem;
-        line-height: 1.2;
-        color: var(--htv-text);
+        font-size: 12px;
+        line-height: 16.5px;
+        color: #666666;
         text-align: center;
         max-width: 100%;
         overflow: hidden;
@@ -351,27 +441,22 @@ class HiHomeRemoteCard extends HTMLElement {
       }
       .htv-volume {
         position: relative;
-        width: 180px;
-        height: 64px;
-        flex: 0 0 auto;
-      }
-      /* 素材已裁掉药丸下方的大片投影（原图 579×270 → 579×182），
-         这里按容器等比 contain 即可，不再放大超出容器。 */
-      .htv-volume img {
-        position: absolute;
-        top: 0;
-        right: 0;
-        bottom: 0;
-        left: 0;
         width: 100%;
-        height: 100%;
-        object-fit: contain;
-        pointer-events: none;
+        height: 51px;
+        flex: 0 0 auto;
+        border-radius: 26px;
+        border: 1px solid #FFFFFF;
+        background: rgba(255, 255, 255, 0.60);
+        box-shadow: 0 6px 20px 0 rgba(0, 0, 0, 0.15);
+        box-sizing: border-box;
       }
       .htv-volume-zone {
         position: absolute;
         top: 0;
         bottom: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
         background: transparent;
         cursor: pointer;
         -webkit-tap-highlight-color: transparent;
@@ -380,21 +465,29 @@ class HiHomeRemoteCard extends HTMLElement {
         user-select: none;
         -webkit-touch-callout: none;
       }
-      /* 按压反馈由 volume_m / volume_mute / volume_p 素材提供，
-         不再叠加半透明黑底，避免出现一块暗色区域。 */
-      .htv-volume-minus { left: 0; width: 33%; border-radius: 32px 0 0 32px; }
+      .htv-volume-zone img {
+        width: 30px;
+        height: 30px;
+        object-fit: contain;
+        display: block;
+        pointer-events: none;
+        transition: transform 0.08s ease, opacity 0.08s ease;
+      }
+      .htv-volume-zone.active img {
+        transform: scale(0.86);
+        opacity: 0.65;
+      }
+      .htv-volume-minus { left: 0; width: 33%; border-radius: 26px 0 0 26px; }
       .htv-volume-mute   { left: 33%; width: 34%; }
-      .htv-volume-plus   { right: 0; width: 33%; border-radius: 0 32px 32px 0; }
+      .htv-volume-plus   { right: 0; width: 33%; border-radius: 0 26px 26px 0; }
       .htv-dpad {
         position: relative;
-        width: 280px;
-        height: 280px;
-        border-radius: 48px;
-        background-image: url('/local/hi_home/remote/control_normal.png?${HTV_IMG_VER}');
-        background-size: contain;
-        background-repeat: no-repeat;
-        background-position: center;
-        transition: background-image 0.08s ease;
+        width: 240px;
+        height: 240px;
+        border-radius: 71px;
+        border: 1px solid #FFFFFF;
+        background: rgba(255, 255, 255, 0.40);
+        box-sizing: border-box;
         flex-shrink: 0;
       }
       .htv-dpad-zone {
@@ -405,18 +498,53 @@ class HiHomeRemoteCard extends HTMLElement {
         cursor: pointer;
         border-radius: 50%;
         background: transparent;
+        touch-action: manipulation;
         -webkit-tap-highlight-color: transparent;
-        transition: background 0.08s ease;
+        transition: transform 0.08s ease, opacity 0.08s ease, background 0.08s ease;
       }
-      /* 方向键/OK 只通过整体背景图切换给出反馈，不叠加额外选中蒙层 */
       .htv-dpad-zone:active, .htv-dpad-zone.active {
         background: transparent;
+        opacity: 0.6;
       }
+      /* 方向键用 CSS 折线箭头绘制，颜色与 03 Res 图标一致 */
+      .htv-dpad-arrow::before {
+        content: "";
+        width: 11px;
+        height: 11px;
+        border-top: 3px solid #B3B9C0;
+        border-right: 3px solid #B3B9C0;
+        border-radius: 1px;
+      }
+      .htv-dpad-up::before { transform: rotate(-45deg); }
+      .htv-dpad-down::before { transform: rotate(135deg); }
+      .htv-dpad-left::before { transform: rotate(-135deg); }
+      .htv-dpad-right::before { transform: rotate(45deg); }
       .htv-dpad-up    { top: 2%; left: 50%; transform: translateX(-50%); width: 34%; height: 26%; }
       .htv-dpad-down  { bottom: 2%; left: 50%; transform: translateX(-50%); width: 34%; height: 26%; }
       .htv-dpad-left  { left: 2%; top: 50%; transform: translateY(-50%); width: 26%; height: 34%; }
       .htv-dpad-right { right: 2%; top: 50%; transform: translateY(-50%); width: 26%; height: 34%; }
-      .htv-dpad-ok    { top: 50%; left: 50%; transform: translate(-50%, -50%); width: 42%; height: 42%; }
+      .htv-dpad-ok {
+        top: 50%; left: 50%; transform: translate(-50%, -50%);
+        width: 44%; height: 44%;
+        background: rgba(255, 255, 255, 0.50);
+        border: 1px solid #FFFFFF;
+        box-shadow: 0 6px 20px 0 rgba(0, 0, 0, 0.15);
+      }
+      .htv-dpad-ok:active, .htv-dpad-ok.active {
+        background: rgba(255, 255, 255, 0.72);
+        opacity: 1;
+      }
+      .htv-dpad-ok-img {
+        width: 30px;
+        height: 30px;
+        object-fit: contain;
+        display: block;
+        pointer-events: none;
+      }
+      .htv-dpad-ok.active .htv-dpad-ok-img {
+        transform: scale(0.9);
+        opacity: 0.7;
+      }
     `;
 
     const root = this.shadowRoot || this.attachShadow({ mode: "open" });
@@ -438,35 +566,34 @@ class HiHomeRemoteCard extends HTMLElement {
     const remotePane = document.createElement("div");
     remotePane.className = "htv-pane htv-pane-remote";
 
-    // 第一行：电源 | 音量 pill | 空白占位
-    const row1 = document.createElement("div");
-    row1.className = "htv-row";
-    const powerBtn = this._makeImgBtn("电源", "shut_down", entityId, () => { this._togglePower(entityId); });
+    // 第一行：整条音量胶囊
+    const rowVolume = document.createElement("div");
+    rowVolume.className = "htv-row htv-row-volume";
+    rowVolume.appendChild(this._makeVolumePill(entityId));
+
+    // 第二行：电源 | 信号源 | 设置
+    const rowTop = document.createElement("div");
+    rowTop.className = "htv-row htv-row-top";
+    const powerBtn = this._makeImgBtn("电源", "ic_power", entityId, () => { this._togglePower(entityId); });
     powerBtn.title = "电视在线时发送电源键（开关机切换）";
-    row1.appendChild(powerBtn);
-    row1.appendChild(this._makeVolumePill(entityId));
-    row1.appendChild(this._makeSpacer());
+    rowTop.appendChild(powerBtn);
+    rowTop.appendChild(this._makeImgBtn("信号源", "ic_source", entityId, { domain: "remote", service: "send_command", command: "KEY_SOURCE" }));
+    rowTop.appendChild(this._makeImgBtn("设置", "ic_settings", entityId, { domain: "remote", service: "send_command", command: "KEY_SETTINGS" }));
 
-    // 第二行：信号源 | 设置
-    const row2 = document.createElement("div");
-    row2.className = "htv-row htv-row-2";
-    row2.appendChild(this._makeImgBtn("信号源", "signal", entityId, { domain: "remote", service: "send_command", command: "KEY_SOURCE" }));
-    row2.appendChild(this._makeImgBtn("设置", "settings", entityId, { domain: "remote", service: "send_command", command: "KEY_SETTINGS" }));
-
-    // 方向键盘（图片背景 + 透明热区）
+    // 方向键盘（CSS 背景 + 透明热区）
     const dpad = this._makeDpad(entityId);
 
     // 底部：返回 | 首页 | 菜单
-    const row3 = document.createElement("div");
-    row3.className = "htv-row";
-    row3.appendChild(this._makeImgBtn("返回", "back", entityId, { domain: "remote", service: "send_command", command: "KEY_BACK" }));
-    row3.appendChild(this._makeImgBtn("首页", "home", entityId, { domain: "remote", service: "send_command", command: "KEY_HOME" }));
-    row3.appendChild(this._makeImgBtn("菜单", "menu", entityId, { domain: "remote", service: "send_command", command: "KEY_MENU" }));
+    const rowBottom = document.createElement("div");
+    rowBottom.className = "htv-row htv-row-bottom";
+    rowBottom.appendChild(this._makeImgBtn("返回", "ic_back", entityId, { domain: "remote", service: "send_command", command: "KEY_BACK" }));
+    rowBottom.appendChild(this._makeImgBtn("首页", "ic_home", entityId, { domain: "remote", service: "send_command", command: "KEY_HOME" }));
+    rowBottom.appendChild(this._makeImgBtn("菜单", "ic_menu", entityId, { domain: "remote", service: "send_command", command: "KEY_MENU" }));
 
-    remotePane.appendChild(row1);
-    remotePane.appendChild(row2);
+    remotePane.appendChild(rowVolume);
+    remotePane.appendChild(rowTop);
     remotePane.appendChild(dpad);
-    remotePane.appendChild(row3);
+    remotePane.appendChild(rowBottom);
 
     // 面板二：应用宫格（由 _renderApps 填充）
     const appsPane = document.createElement("div");
@@ -477,6 +604,7 @@ class HiHomeRemoteCard extends HTMLElement {
     wrapper.appendChild(appsPane);
 
     root.appendChild(wrapper);
+    this._preventZoom(wrapper);
     this._wrapper = wrapper;
     this._tabsEl = tabs;
     this._remoteTab = remoteTab;
@@ -485,6 +613,7 @@ class HiHomeRemoteCard extends HTMLElement {
     this._appsPane = appsPane;
     this._switchTab(this._activeTab);
     this._renderApps();
+    requestAnimationFrame(() => this._applyFullBleed());
   }
 
   _makeTab(label, name) {
@@ -535,7 +664,7 @@ class HiHomeRemoteCard extends HTMLElement {
     btn.setAttribute("aria-label", label);
 
     const img = document.createElement("img");
-    img.src = htvImg(`${name}_normal`);
+    img.src = htvImg(name);
     img.alt = label;
     img.draggable = false;
     btn.appendChild(img);
@@ -555,9 +684,6 @@ class HiHomeRemoteCard extends HTMLElement {
         return;
       }
       this._callService(action.domain, action.service, action.command, entityId);
-    }, {
-      onActivate: () => { img.src = htvImg(`${name}_pressed`); },
-      onDeactivate: () => { img.src = htvImg(`${name}_normal`); },
     });
 
     return cell;
@@ -647,56 +773,29 @@ class HiHomeRemoteCard extends HTMLElement {
   _makeVolumePill(entityId) {
     const cell = document.createElement("div");
     cell.className = "htv-cell";
-    // 音量 pill 宽度固定（180px），不参与 flex 拉伸，左右两个功能键平分剩余空间。
-    cell.style.flex = "0 0 auto";
 
     const wrapper = document.createElement("div");
     wrapper.className = "htv-volume";
 
-    const img = document.createElement("img");
-    img.src = htvImg("volume_normal");
-    img.alt = "音量";
-    img.draggable = false;
-    wrapper.appendChild(img);
+    const makeZone = (cls, label, icon, command) => {
+      const zone = document.createElement("div");
+      zone.className = `htv-volume-zone ${cls}`;
+      zone.setAttribute("role", "button");
+      zone.setAttribute("aria-label", label);
+      const img = document.createElement("img");
+      img.src = htvImg(icon);
+      img.alt = label;
+      img.draggable = false;
+      zone.appendChild(img);
+      this._bindPress(zone, () => {
+        this._callService("remote", "send_command", command, entityId);
+      });
+      return zone;
+    };
 
-    const setImg = (src) => { img.src = src; };
-
-    const minus = document.createElement("div");
-    minus.className = "htv-volume-zone htv-volume-minus";
-    minus.setAttribute("role", "button");
-    minus.setAttribute("aria-label", "音量减");
-    this._bindPress(minus, () => {
-      this._callService("remote", "send_command", "KEY_VOLUMEDOWN", entityId);
-    }, {
-      onActivate: () => setImg(htvImg("volume_m")),
-      onDeactivate: () => setImg(htvImg("volume_normal")),
-    });
-
-    const mute = document.createElement("div");
-    mute.className = "htv-volume-zone htv-volume-mute";
-    mute.setAttribute("role", "button");
-    mute.setAttribute("aria-label", "静音");
-    this._bindPress(mute, () => {
-      this._callService("remote", "send_command", "KEY_MUTE", entityId);
-    }, {
-      onActivate: () => setImg(htvImg("volume_mute")),
-      onDeactivate: () => setImg(htvImg("volume_normal")),
-    });
-
-    const plus = document.createElement("div");
-    plus.className = "htv-volume-zone htv-volume-plus";
-    plus.setAttribute("role", "button");
-    plus.setAttribute("aria-label", "音量加");
-    this._bindPress(plus, () => {
-      this._callService("remote", "send_command", "KEY_VOLUMEUP", entityId);
-    }, {
-      onActivate: () => setImg(htvImg("volume_p")),
-      onDeactivate: () => setImg(htvImg("volume_normal")),
-    });
-
-    wrapper.appendChild(minus);
-    wrapper.appendChild(mute);
-    wrapper.appendChild(plus);
+    wrapper.appendChild(makeZone("htv-volume-minus", "音量减", "ic_volume_minus", "KEY_VOLUMEDOWN"));
+    wrapper.appendChild(makeZone("htv-volume-mute", "静音", "ic_volume_mute", "KEY_MUTE"));
+    wrapper.appendChild(makeZone("htv-volume-plus", "音量加", "ic_volume_plus", "KEY_VOLUMEUP"));
     cell.appendChild(wrapper);
 
     return cell;
@@ -707,11 +806,11 @@ class HiHomeRemoteCard extends HTMLElement {
     dpad.className = "htv-dpad";
 
     const zones = [
-      { cls: "htv-dpad-up", command: "KEY_UP", img: "control_up" },
-      { cls: "htv-dpad-left", command: "KEY_LEFT", img: "control_left" },
-      { cls: "htv-dpad-ok", command: "KEY_OK", img: "control_center" },
-      { cls: "htv-dpad-right", command: "KEY_RIGHT", img: "control_right" },
-      { cls: "htv-dpad-down", command: "KEY_DOWN", img: "control_down" },
+      { cls: "htv-dpad-up htv-dpad-arrow", command: "KEY_UP", label: "上" },
+      { cls: "htv-dpad-left htv-dpad-arrow", command: "KEY_LEFT", label: "左" },
+      { cls: "htv-dpad-ok", command: "KEY_OK", label: "确认", img: "ic_ok" },
+      { cls: "htv-dpad-right htv-dpad-arrow", command: "KEY_RIGHT", label: "右" },
+      { cls: "htv-dpad-down htv-dpad-arrow", command: "KEY_DOWN", label: "下" },
     ];
 
     zones.forEach((z) => {
@@ -719,13 +818,19 @@ class HiHomeRemoteCard extends HTMLElement {
       zone.className = `htv-dpad-zone ${z.cls}`;
       zone.setAttribute("role", "button");
       zone.setAttribute("tabindex", "0");
-      zone.setAttribute("aria-label", z.command);
+      zone.setAttribute("aria-label", z.label);
+
+      if (z.img) {
+        const img = document.createElement("img");
+        img.className = "htv-dpad-ok-img";
+        img.src = htvImg(z.img);
+        img.alt = z.label;
+        img.draggable = false;
+        zone.appendChild(img);
+      }
 
       this._bindPress(zone, () => {
         this._callService("remote", "send_command", z.command, entityId);
-      }, {
-        onActivate: () => { dpad.style.backgroundImage = `url('${htvImg(z.img)}')`; },
-        onDeactivate: () => { dpad.style.backgroundImage = `url('${htvImg("control_normal")}')`; },
       });
 
       dpad.appendChild(zone);
@@ -792,7 +897,7 @@ class HiHomeRemoteCard extends HTMLElement {
 
     const img = document.createElement("img");
     img.className = "htv-app-icon";
-    img.src = app.icon_url || htvImg("menu_normal");
+    img.src = app.icon_url || htvImg("ic_menu");
     img.alt = app.name;
     img.loading = "lazy";
 
