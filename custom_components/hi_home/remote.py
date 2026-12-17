@@ -135,7 +135,11 @@ class TVRemote(RemoteEntity):
         # ── HA 实体属性 ──
         self._attr_name = entry.title          # 实体显示名称
         self._attr_unique_id = f"{DOMAIN}_{self._device_id}"  # 全局唯一 ID
-        self._attr_available = False           # 初始为离线，连接成功后由 _set_available 更新
+        self._attr_available = False           # 初始为离线，连接成功后更新
+        # 连接状态细分（写入 connection_status 属性供前端选文案）：
+        # online / auth_failed / tls_failed / service_down / unreachable / unknown。
+        # 初始 unknown 与离线一致，连接失败后由 TVMQTTClient 的失败分类填充。
+        self._connection_status = "unknown"
 
         # 周期重连后台 Task 的引用，None 表示当前无重连任务在运行
         self._reconnect_task: asyncio.Task | None = None
@@ -183,18 +187,20 @@ class TVRemote(RemoteEntity):
                 "Connected to TV MQTT broker at %s:%s for %s",
                 self._mqtt_client._host, self._mqtt_client._port, self._device_id,
             )
-            self._set_available(True)
+            self._update_connection_state(True, "online")
             # 建连后主动拉一次应用列表（拿不到只影响展示，不影响遥控）
             self.hass.loop.create_task(self._async_request_apps())
             # 顺带握手一次电视端加密 deviceId（仅记录与排障，不参与路由）
             self.hass.loop.create_task(self._async_request_tv_device_id())
         else:
+            failure_kind = self._mqtt_client.last_error_kind or "unknown"
             _LOGGER.warning(
-                "Failed to connect to TV MQTT broker at %s:%s for %s, will retry in %ss",
+                "Failed to connect to TV MQTT broker at %s:%s for %s "
+                "(reason=%s), will retry in %ss",
                 self._mqtt_client._host, self._mqtt_client._port,
-                self._device_id, MQTT_RECONNECT_INTERVAL,
+                self._device_id, failure_kind, MQTT_RECONNECT_INTERVAL,
             )
-            self._set_available(False)
+            self._update_connection_state(False, failure_kind)
             # 连接失败，启动后台重连循环
             self._start_reconnect_task()
 
@@ -553,23 +559,44 @@ class TVRemote(RemoteEntity):
             "MQTT disconnected for %s, updating entity to offline",
             self._device_id,
         )
-        self._set_available(False)
+        # 断连本身只说明链路断了，具体是关机/跨网还是服务消失要等下一次
+        # 重连尝试分类；这里先置 unknown，让前端先显示通用离线文案。
+        self._update_connection_state(False, "unknown")
         self._start_reconnect_task()
 
     @callback
-    def _set_available(self, available: bool) -> None:
-        """更新实体可用状态并通知 HA 刷新界面.
+    def _update_connection_state(self, available: bool, status: str) -> None:
+        """原子更新实体可用性与连接状态细分，仅在变化时写一次状态.
 
         使用 @callback 装饰器，在 HA 事件循环线程中同步调用。
-        只在状态真正发生变化时才调用 async_write_ha_state，避免无效刷新。
+        connection_status 会随 extra_state_attributes 下发；实体离线时
+        HA 状态为 unavailable，但附加属性仍会保留，前端据此区分文案。
 
         Args:
             available: True 表示设备在线，False 表示离线。
+            status: 连接状态细分（online / auth_failed / tls_failed /
+                service_down / unreachable / unknown）。
         """
-        if self._attr_available != available:
-            self._attr_available = available
+        changed = self._attr_available != available or self._connection_status != status
+        self._attr_available = available
+        self._connection_status = status
+        # 实体尚未注册到状态机时（entity_id 为空）跳过写状态，避免无谓告警
+        if changed and self.entity_id:
             # 通知 HA 状态机，触发前端界面和状态历史的更新
             self.async_write_ha_state()
+            # HA 2026.10 起实体 unavailable 时不会下发 state_attributes /
+            # extra_state_attributes，remote 离线时 connection_status 会丢；
+            # media_player 始终可用，由它镜像该状态给前端卡片读取。
+            media_player = self.hass.data.get(DOMAIN, {}).get(
+                self._entry.entry_id, {}
+            ).get("media_player_entity")
+            if media_player is not None and media_player.entity_id:
+                media_player.async_write_ha_state()
+
+    @property
+    def connection_status(self) -> str:
+        """当前连接状态细分（online / auth_failed / ... / unknown）."""
+        return self._connection_status
 
     def _start_reconnect_task(self) -> None:
         """启动周期性重连后台 Task.
@@ -651,19 +678,22 @@ class TVRemote(RemoteEntity):
                         "Reconnected to TV MQTT broker at %s:%s for %s",
                         self._mqtt_client._host, self._mqtt_client._port, self._device_id,
                     )
-                    self._set_available(True)
+                    self._update_connection_state(True, "online")
                     # 重连成功后同样补拉一次应用列表
                     self.hass.loop.create_task(self._async_request_apps())
                     self.hass.loop.create_task(self._async_request_tv_device_id())
                     return  # 重连成功，退出循环；消息监听器接管后续断连检测
 
                 attempt += 1
+                failure_kind = self._mqtt_client.last_error_kind or "unknown"
+                self._update_connection_state(False, failure_kind)
                 # 指数退避：5s, 10s, 20s, 40s... 最大 60s
                 delay = min(MQTT_RECONNECT_INTERVAL, 5 * (2 ** (attempt - 1)))
                 _LOGGER.warning(
-                    "Reconnect failed to TV MQTT broker at %s:%s for %s, next retry in %ss or on broker restore",
+                    "Reconnect failed to TV MQTT broker at %s:%s for %s "
+                    "(reason=%s), next retry in %ss or on broker restore",
                     self._mqtt_client._host, self._mqtt_client._port,
-                    self._device_id, delay,
+                    self._device_id, failure_kind, delay,
                 )
             except asyncio.CancelledError:
                 return
@@ -714,12 +744,16 @@ class TVRemote(RemoteEntity):
 
     @property
     def extra_state_attributes(self) -> dict:
-        """额外属性：电视端加密 deviceId.
+        """额外属性：连接状态细分 + 电视端加密 deviceId.
 
-        新指令集的 topic 都不含 device_id，该值只由 getdeviceinfo 握手获得，
-        用于排障与确认连接的是哪台电视，因此拿不到时直接省略该属性。
+        connection_status 供前端卡片按场景选择离线提示文案
+        （auth_failed/tls_failed/service_down 均提示重新绑定、
+        unreachable 提示检查开机/局域网）；注意 HA 2026.10 会丢弃 unavailable
+        实体的额外属性，前端实际读取的是 media_player 实体上的同名字段。
+        tv_device_id 由 getdeviceinfo 握手获得，只用于排障与确认连接的是哪台电视，
+        拿不到时省略。
         """
-        attrs: dict = {}
+        attrs: dict = {"connection_status": self._connection_status}
         tv_device_id = self._mqtt_client.tv_device_id
         if tv_device_id:
             attrs["tv_device_id"] = tv_device_id

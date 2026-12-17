@@ -26,6 +26,7 @@ PEM 读取是同步阻塞 I/O，直接放在事件循环里会触发 HA 的 bloc
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import logging
 import re
@@ -56,6 +57,14 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# 连接失败分类：上层实体与前端卡片据此区分「关机/跨网」「HiHome 未运行」
+# 「绑定信息失效需重新绑定」三类场景，不要在 connect() 里笼统吞成一个 False。
+FAILURE_AUTH = "auth_failed"          # CONNACK 认证被拒（账号密码失效）
+FAILURE_TLS = "tls_failed"            # TLS 握手/证书校验失败（对端身份不符）
+FAILURE_SERVICE_DOWN = "service_down"  # TCP 被拒（电视在线但端口未监听）
+FAILURE_UNREACHABLE = "unreachable"   # 超时/无路由（关机或跨网段）
+FAILURE_UNKNOWN = "unknown"           # 无法归类的兜底
+
 # 证书随集成打包，路径以组件目录为基准（本文件即位于组件目录内）
 _COMPONENT_DIR = Path(__file__).resolve().parent
 
@@ -77,6 +86,88 @@ def _truncate_for_log(payload: str) -> str:
     return (
         f"{payload[:_LOG_PAYLOAD_LIMIT]}...(+{len(payload) - _LOG_PAYLOAD_LIMIT} chars)"
     )
+
+
+def classify_connect_error(err: BaseException | None) -> str:
+    """把 MQTT 建连异常归类为前端可区分的失败原因.
+
+    判定依据是失败发生在连接流程的哪一层，顺序从「最具体的对端响应」
+    到「最泛的网络不可达」：
+      - tls_failed：TLS 握手/证书校验失败（服务器证书不被信任、
+        客户端证书被拒），说明对端不是已绑定的电视或电视端证书已重置；
+      - auth_failed：TCP+TLS 均通过，Broker 在 CONNACK 阶段拒绝认证
+        （rc=4/5 或 not authorized），通常是电视卸载重装后 PIN 变了；
+      - service_down：TCP 被立即拒绝（RST），电视在线且 IP 可达但端口
+        未监听，即 HiHome 未运行/已卸载；
+      - unreachable：连接超时或无路由，电视关机、跨网段或 AP 隔离；
+      - unknown：无法从异常类型/文案判断时的兜底。
+
+    aiomqtt 可能把底层异常包在 MqttError 里，真正原因挂在
+    __cause__/__context__ 链上，因此先沿异常链逐层判断，再用文案兜底。
+    """
+    chain: list[BaseException] = []
+    seen: set[int] = set()
+    node: BaseException | None = err
+    while node is not None and id(node) not in seen:
+        seen.add(id(node))
+        chain.append(node)
+        node = node.__cause__ or node.__context__
+
+    # 1) TLS 层：证书校验失败 / 握手告警
+    for item in chain:
+        if isinstance(item, ssl.SSLError):
+            return FAILURE_TLS
+
+    # 2) MQTT CONNACK 认证拒绝：3.1/3.1.1 为 4(bad username/password)、
+    #    5(not authorized)；MQTT 5 的 reason code 134/135 同义，顺带兼容
+    for item in chain:
+        rc = getattr(item, "rc", None)
+        if rc in (4, 5, 134, 135):
+            return FAILURE_AUTH
+    text = " ".join(str(item) for item in chain).lower()
+    if any(
+        keyword in text
+        for keyword in (
+            "bad user name or password",
+            "bad username or password",
+            "not authorized",
+            "unauthorized",
+        )
+    ):
+        return FAILURE_AUTH
+
+    # 3) TCP 被拒：电视在线但端口未监听（HiHome 服务不在）
+    for item in chain:
+        if isinstance(item, ConnectionRefusedError):
+            return FAILURE_SERVICE_DOWN
+        if isinstance(item, OSError) and item.errno == errno.ECONNREFUSED:
+            return FAILURE_SERVICE_DOWN
+    if "connection refused" in text or "errno 111" in text:
+        return FAILURE_SERVICE_DOWN
+
+    # 4) 超时 / 无路由：关机、跨网段或 AP 隔离
+    for item in chain:
+        if isinstance(item, TimeoutError):
+            return FAILURE_UNREACHABLE
+        if isinstance(item, OSError) and item.errno in (
+            errno.EHOSTUNREACH,
+            errno.ENETUNREACH,
+            errno.EHOSTDOWN,
+            errno.ETIMEDOUT,
+        ):
+            return FAILURE_UNREACHABLE
+    if any(
+        keyword in text
+        for keyword in (
+            "timed out",
+            "timeout",
+            "no route to host",
+            "network is unreachable",
+        )
+    ):
+        return FAILURE_UNREACHABLE
+
+    return FAILURE_UNKNOWN
 
 
 # 非 JSON 回包里的候选标识字符集。电视端返回的是「二进制头 + 十六进制串」，
@@ -394,6 +485,9 @@ class TVMQTTClient:
         self._tv_device_id: str | None = None
         # 等待 deviceId 回包的事件，None 表示当前没有进行中的请求
         self._device_id_event: asyncio.Event | None = None
+        # 最近一次连接失败的分类（FAILURE_* 常量），连接成功后清空；
+        # 供上层实体写入 connection_status 属性，前端据此选择提示文案
+        self._last_error_kind: str | None = None
 
     async def connect(self) -> bool:
         """连接到电视 MQTT Broker.
@@ -429,15 +523,18 @@ class TVMQTTClient:
             self._client = Client(**params)
             await self._client.__aenter__()
         except Exception as err:  # noqa: BLE001
+            # 保留失败归因给上层展示：超时/无路由 vs 端口拒绝 vs 认证/证书拒绝
+            self._last_error_kind = classify_connect_error(err)
             _LOGGER.warning(
-                "Failed to connect to TV MQTT broker at %s:%s: %s",
-                self._host, self._port, err,
+                "Failed to connect to TV MQTT broker at %s:%s: [%s] %s",
+                self._host, self._port, self._last_error_kind, err,
             )
             # 连接失败时清理残留对象，确保 self._client 回到 None 状态
             await self._destroy_client()
             return False
 
         # ── 连接成功，执行后续初始化 ──
+        self._last_error_kind = None
 
         # 订阅入站主题：只订阅 /hi_home_ha/smart_box/# 一棵子树
         #   data/deviceinfo —— getdeviceinfo 的回包（本层解析后缓存，不进业务回调）
@@ -665,6 +762,11 @@ class TVMQTTClient:
           - 连接断开后 _destroy_client 将其重置为 None。
         """
         return self._client is not None
+
+    @property
+    def last_error_kind(self) -> str | None:
+        """最近一次连接失败的分类（FAILURE_* 常量）；成功后为 None."""
+        return self._last_error_kind
 
     @property
     def tv_device_id(self) -> str | None:

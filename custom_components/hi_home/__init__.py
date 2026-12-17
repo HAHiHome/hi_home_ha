@@ -5,7 +5,6 @@ from pathlib import Path
 
 import voluptuous as vol
 
-from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
@@ -123,8 +122,15 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def _async_register_frontend(hass: HomeAssistant) -> None:
     """注册集成自带的前端 JS 资源，让 Lovelace 能加载 custom:hi_home-remote 卡片.
 
-    HA 2026 推荐通过 Lovelace resources 注册 JS 模块（res_type=module），
-    同时保留 add_extra_js_url 作为兜底；manifest.json 需要声明 frontend/http 依赖。
+    HA 2026 通过 Lovelace resources 注册 JS 模块（res_type=module）；manifest.json
+    需要声明 frontend/http 依赖。
+
+    注意：不要用 add_extra_js_url。它会把 import(hi_home.js) 塞进 index.html，
+    在页面解析阶段就执行——早于 HA 前端安装 scoped-custom-element-registry
+    polyfill（该 polyfill 会替换 window.customElements 和 window.HTMLElement）。
+    hi_home.js 一旦抢先加载，卡片会被定义进随后被替换掉的原生注册表，
+    HA 检查 customElements 时找不到 hi_home-remote，表现就是偶发「配置错误」。
+    只走 Lovelace resources 加载，时序上一定在 polyfill 安装之后。
     """
     if hass.data.get(DOMAIN, {}).get("_frontend_registered"):
         return
@@ -154,12 +160,6 @@ async def _async_register_frontend(hass: HomeAssistant) -> None:
     except Exception as exc:  # noqa: BLE001
         _LOGGER.warning("[Frontend] 注册静态路径失败: %s", exc)
         return
-
-    # 兜底：旧版 add_extra_js_url，在 HA 2026 中部分场景仍需要
-    try:
-        add_extra_js_url(hass, url)
-    except Exception as exc:  # noqa: BLE001
-        _LOGGER.debug("[Frontend] add_extra_js_url 失败: %s", exc)
 
     async def _ensure_resource(_now=None):
         """等待 Lovelace resources 加载完成后再注册/更新 JS 模块."""

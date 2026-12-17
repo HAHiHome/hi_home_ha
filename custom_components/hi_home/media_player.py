@@ -122,6 +122,11 @@ class TVMediaPlayer(MediaPlayerEntity):
         self.hass.data[DOMAIN][self._entry.entry_id][
             "media_player_entity_id"
         ] = self.entity_id
+        # 登记实体引用：remote 连接状态变化时回写本实体状态，
+        # 让前端总能读到最新的 connection_status。
+        self.hass.data[DOMAIN][self._entry.entry_id][
+            "media_player_entity"
+        ] = self
         self.hass.loop.create_task(self._async_ensure_apps_dashboard_card())
 
     async def async_will_remove_from_hass(self) -> None:
@@ -135,6 +140,9 @@ class TVMediaPlayer(MediaPlayerEntity):
         # 清理登记的 entity_id，避免卸载后服务仍按旧 entity_id 命中
         self.hass.data.get(DOMAIN, {}).get(self._entry.entry_id, {}).pop(
             "media_player_entity_id", None
+        )
+        self.hass.data.get(DOMAIN, {}).get(self._entry.entry_id, {}).pop(
+            "media_player_entity", None
         )
 
     # ────────────────────────── 应用列表 ──────────────────────────
@@ -202,7 +210,15 @@ class TVMediaPlayer(MediaPlayerEntity):
             apps_source = "cache"
         else:
             apps_source = "tv"
+        remote = self._remote_entity()
         return {
+            # 连接状态细分（online / auth_failed / tls_failed / service_down /
+            # unreachable / unknown）：本实体始终可用，可作为连接状态的载体，
+            # 前端卡片据此选择离线提示文案。remote 实体离线时状态为
+            # unavailable，HA 2026.10 会隐藏其额外属性，故镜像到这里。
+            "connection_status": (
+                remote.connection_status if remote is not None else "unknown"
+            ),
             "app_count": len(apps),
             # tv：本次启动已收到电视回推；cache：回退到本地缓存（电视未回推）；
             # none：既无回推也无缓存

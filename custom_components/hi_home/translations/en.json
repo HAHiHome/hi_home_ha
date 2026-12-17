@@ -4,7 +4,7 @@
     "step": {
       "select_device": {
         "title": "Select TV",
-        "description": "Multiple TVs that support HiHome were discovered automatically. Select the device you want to add.{bound_section}",
+        "description": "TVs that support HiHome were discovered automatically. Select the device you want to add, or choose \"Enter IP address manually\" to add a TV that was not discovered automatically.{bound_section}",
         "data": {
           "device": "TV"
         }
@@ -40,8 +40,6 @@
     "abort": {
       "already_in_progress": "An unfinished flow for adding HiHome already exists. Go back to Settings → Devices & services, click the \"Configuring\" card to continue or cancel; if the card is not found, restart Home Assistant to clear the leftover flow and try again.",
       "already_configured": "This device is already configured.",
-      "no_mdns_response": "No available HiHome TV was discovered within 5 seconds. Make sure the TV is powered on and the HiHome service is enabled.",
-      "scan_failed": "Automatic discovery is unavailable, so the scan cannot start. Make sure the network discovery service in Home Assistant works and the related ports are not occupied or blocked.",
       "invalid_discovery": "Could not obtain the IP address or device identifier from the TV's broadcast information.",
       "not_supported": "This TV does not provide the HiHome service on the broadcast port.",
       "device_updated": "Device bound: {name} was already bound, and its address has been updated to {host}. Reconnecting.",

@@ -13,11 +13,15 @@ const htvImg = (name) => `/local/hi_home/remote/${name}.png?${HTV_IMG_VER}`;
 // 页签选中态记忆：同一浏览器再次打开仪表盘时停留在上次的页签
 const HTV_TAB_STORAGE_KEY = "hi_home:tab";
 
-// 电视离线（remote 实体为 unavailable）时的统一提示。
-// 按键发不出去的唯一原因是电视端 MQTT 服务不可达，绝大多数是电视已关机
-// 或与 Home Assistant 不在同一局域网。
+// 电视离线（remote 实体为 unavailable）时的默认提示。
+// 实体 attributes.connection_status 只能区分到「不可达」时使用：
+// 电视已关机，或与 Home Assistant 不在同一局域网。
 const HTV_OFFLINE_HINT =
   "设备已离线，请确保 Home Assistant 与电视处于同一局域网，打开电视后再试。";
+
+// 电视端绑定失效（auth_failed / tls_failed），或 HiHome 服务未运行
+// （service_down，通常是卸载后绑定关系随之失效）：都需要用户重新绑定。
+const HTV_REBIND_HINT = "电视的绑定信息已失效，请重新绑定电视后再试。";
 
 // toast 停留时长：够看清整句，又不至于挡住下面的按键
 const HTV_TOAST_DURATION = 5000;
@@ -589,9 +593,43 @@ class HiHomeRemoteCard extends HTMLElement {
     return !this._hass.states[entityId] || this._entityUnavailable(entityId);
   }
 
-  /** 弹「设备已离线」提示. */
+  /** 连接状态细分：优先取始终可用的 media_player 实体（remote 离线时
+   *  HA 会隐藏其额外属性），再兜底 remote 实体。 */
+  _connectionStatus() {
+    const candidates = [
+      this._mediaPlayerEntityId ? this._mediaPlayerEntityId() : null,
+      this._config && this._config.entity,
+    ];
+    for (const entityId of candidates) {
+      const stateObj =
+        entityId && this._hass && this._hass.states
+          ? this._hass.states[entityId]
+          : null;
+      const status =
+        stateObj && stateObj.attributes
+          ? stateObj.attributes.connection_status
+          : "";
+      if (status) return status;
+    }
+    return "";
+  }
+
+  /** 按连接失败原因选择离线提示文案. */
+  _offlineHint() {
+    const status = this._connectionStatus();
+    if (
+      status === "auth_failed" ||
+      status === "tls_failed" ||
+      status === "service_down"
+    ) {
+      return HTV_REBIND_HINT;
+    }
+    return HTV_OFFLINE_HINT;
+  }
+
+  /** 弹「设备已离线」提示（文案按失败原因区分）. */
   _notifyOffline() {
-    this._notify(HTV_OFFLINE_HINT);
+    this._notify(this._offlineHint());
   }
 
   /**

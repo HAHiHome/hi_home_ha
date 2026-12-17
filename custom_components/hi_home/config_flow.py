@@ -47,6 +47,9 @@ from .mqtt import async_verify_pin_and_fetch_device_id
 
 _LOGGER = logging.getLogger(__name__)
 
+# 选择电视下拉中的哨兵值：选中后转到手动输入 IP 表单
+_MANUAL_IP_OPTION = "__manual_ip__"
+
 
 def generate_mqtt_credentials(pin: str) -> tuple[str, str]:
     """根据 PIN 码生成 MQTT 连接的用户名和密码.
@@ -91,17 +94,28 @@ class TVControlConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._manual_ip_context: str = ""
 
     async def async_step_user(self, user_input=None):
-        """主动浏览 mDNS 服务，并展示扫描后的可用电视。"""
+        """主动浏览 mDNS 服务，并展示扫描后的可用电视."""
         # 发现能力统一由 discovery.py 提供，与 remote 的重连扫描共用同一实现
         devices, scan_error = await async_scan_mdns(self.hass)
         if scan_error:
-            return self.async_abort(reason="scan_failed")
+            # 自动发现不可用时不中止流程，改为手动输入 IP 兜底
+            self._manual_ip_context = (
+                "自动发现功能暂不可用，可手动输入电视 IP 地址绑定。\n\n"
+            )
+            return await self.async_step_manual_ip()
         if not devices:
-            return self.async_abort(reason="no_mdns_response")
+            self._manual_ip_context = (
+                "未自动发现可用电视，请确认电视已开机且 HiHome 服务已开启，"
+                "也可手动输入电视 IP 地址绑定。\n\n"
+            )
+            return await self.async_step_manual_ip()
 
         available_devices = await async_filter_homelink(devices)
         if not available_devices:
             # mDNS 扫描到了设备但无法连接 HomeLink MQTT 端口，给用户手动输入 IP 的入口。
+            self._manual_ip_context = (
+                "已发现电视，但无法连接 HiHome 服务，请确认电视端已开启该服务。\n\n"
+            )
             return await self.async_step_manual_ip()
 
         # 已绑定的电视不进下拉选项（彻底无法被选中），改为在表单描述中
@@ -204,6 +218,9 @@ class TVControlConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             host: f"{device[CONF_NAME]} ({host})"
             for host, device in self._discovered_devices.items()
         }
+        # 始终保留下拉里的“手动输入 IP 地址”入口：即使自动发现了电视，
+        # 用户仍可添加未广播或未开机自动发现的电视。
+        options[_MANUAL_IP_OPTION] = "手动输入 IP 地址"
         return self.async_show_form(
             step_id="select_device",
             data_schema=vol.Schema({
@@ -220,7 +237,12 @@ class TVControlConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """让用户从多个已发现且可连接的电视中选择一台。"""
         if user_input is None:
             return await self.async_step_user()
-        device = self._discovered_devices[user_input["device"]]
+        selected = user_input["device"]
+        if selected == _MANUAL_IP_OPTION:
+            # 选择手动输入：不复用连接失败场景说明，仅保留 manual_ip 基础描述
+            self._manual_ip_context = ""
+            return await self.async_step_manual_ip()
+        device = self._discovered_devices[selected]
         # 兜底：扫描后、提交前这段时间被其他流程绑定的情况。
         if device.get("id") in self._configured_unique_ids():
             return self._async_show_select_device_form({"base": "already_bound"})
@@ -256,10 +278,7 @@ class TVControlConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 "通常表示它不在同一局域网，或 IP 填成了别的主机。\n\n"
             )
         else:
-            context_section = self._manual_ip_context or (
-                "已发现电视，但无法连接 HiHome 服务，"
-                "请确认电视端已开启该服务。\n\n"
-            )
+            context_section = self._manual_ip_context
 
         return self.async_show_form(
             step_id="manual_ip",

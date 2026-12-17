@@ -36,7 +36,6 @@ from .images import async_ensure_remote_images
 from .naming import (
     build_dashboard_title,
     build_dashboard_url_path,
-    display_device_name,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -781,7 +780,7 @@ async def _async_update_dashboard(
                 break
 
     remote_section = _build_custom_remote_section(
-        entity_id, device_name, mp_entity_id
+        entity_id, mp_entity_id
     )
 
     if existing_index is not None:
@@ -936,12 +935,14 @@ def _section_contains_entity(section: dict, entity_id: str) -> bool:
 
 
 def _build_custom_remote_section(
-    entity_id: str, title: str, media_player_entity_id: str | None = None
+    entity_id: str, media_player_entity_id: str | None = None
 ) -> dict:
     """构建使用自定义前端卡片的遥控器 section。
 
     该 section 只包含一个 custom:hi_home-remote 卡片，由集成自带的
     frontend/hi_home.js 渲染，支持自定义按压反馈、应用列表和更紧凑的布局。
+    section 不再写 title，避免在卡片上方多出一行设备名标题（视图/侧边栏
+    已有电视名称，页面内重复显示且左对齐不居中）。
     """
     card: dict = {
         "type": "custom:hi_home-remote",
@@ -950,9 +951,6 @@ def _build_custom_remote_section(
     if media_player_entity_id:
         card["media_player"] = media_player_entity_id
     return {
-        # 分组标题只显示 DLNA 名称：自动名「电视 192.168.50.132」里的 IP
-        # 会随 DHCP 变化，不适合作为长期标题
-        "title": display_device_name(title),
         "cards": [card],
     }
 
