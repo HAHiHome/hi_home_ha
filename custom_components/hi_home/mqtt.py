@@ -346,7 +346,7 @@ async def async_verify_pin_and_fetch_device_id(
     deviceId」，两条串行 TLS 握手会让绑定页多等一倍时间。
     """
     # 预检查证书文件是否存在：把"证书没随集成部署"与"PIN 错误"区分开
-    missing = missing_cert_files()
+    missing = await asyncio.to_thread(missing_cert_files)
     for path in missing:
         _LOGGER.error("TLS cert file missing: %s", path)
     if missing:

@@ -14,26 +14,6 @@ CONF_MQTT_PASSWORD = "mqtt_password"
 CONF_APP_ID = "app_id"
 CONF_LAUNCH_TYPE = "launch_type"
 
-# 仪表盘卡片配置项
-CONF_ADD_TO_DASHBOARD = "add_to_dashboard"
-CONF_DASHBOARD_ID = "dashboard_id"
-CONF_VIEW_PATH = "view_path"
-CONF_NEW_VIEW_TITLE = "new_view_title"
-CONF_NEW_VIEW_PATH = "new_view_path"
-
-# 内存态标记：刚由配置流创建的条目，其「首次加载」不代表用户删过卡片。
-# 存的是 device_id 集合，remote 实体首次写卡时消费一次，HA 重启即失效。
-PENDING_DASHBOARD_DEVICES = "_pending_dashboard_devices"
-
-# 遥控器卡片样式（native=原生按钮卡片；universal-remote-card=社区卡片）
-CONF_CARD_STYLE = "card_style"
-CARD_STYLE_NATIVE = "native"
-CARD_STYLE_URM = "universal-remote-card"
-
-# 绑定流程是否自动进入仪表盘卡片添加步骤的代码级开关
-# 改为 True 后，PIN 验证通过会弹出仪表盘选择页面；False 则直接完成绑定，UI 由用户自行搭建
-DEFAULT_AUTO_ADD_DASHBOARD = True
-
 # MQTT 端口（始终使用 TLS 加密连接）。
 # 电视端支持动态端口并通过 mDNS TXT port 广播，37771 仅作保底值；
 # 条目里记录的 CONF_PORT 才是实际连接端口。
@@ -118,14 +98,15 @@ APP_LIST_ATTEMPTS = 3
 # 列表内容未变化时不会写实体状态、也不会重写仪表盘，因此开销仅是一次往返。
 APP_LIST_POLL_INTERVAL = 60
 
-# 应用图标落盘位置：<config>/www/hi_home/apps，前端经 /local/ 引用
-APP_ICON_DIR = "hi_home/apps"
-APP_ICON_URL_PREFIX = "/local/hi_home/apps"
+# 私有应用图标缓存：每台电视独立目录，通过鉴权视图读取。
+APP_ICON_DIR = "hi_home/icons"
+APP_ICON_URL_PREFIX = "/api/hi_home/icons"
+APP_ICON_MAX_BYTES = 256 * 1024
 
-# 遥控器图标资源落盘位置：<config>/www/hi_home/remote
+# 遥控器素材随集成发布，由独立静态路径提供，不写入用户 www。
 # 图标为 03 Res 提供的 60x60 透明底字形，按钮底色/按压态由前端 CSS 绘制。
 REMOTE_IMAGE_DIR = "hi_home/remote"
-REMOTE_IMAGE_URL_PREFIX = "/local/hi_home/remote"
+REMOTE_IMAGE_URL_PREFIX = "/hi_home_images/remote"
 REMOTE_IMAGE_POWER = "ic_power.png"
 REMOTE_IMAGE_SOURCE = "ic_source.png"
 REMOTE_IMAGE_SETTINGS = "ic_settings.png"

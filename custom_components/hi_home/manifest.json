@@ -12,7 +12,7 @@
   "dependencies": [
     "frontend",
     "http",
-    "lovelace"
+    "persistent_notification"
   ],
   "documentation": "https://github.com/HAHiHome/hi_home_ha",
   "iot_class": "assumed_state",
@@ -20,7 +20,7 @@
   "requirements": [
     "aiomqtt>=2.0.0"
   ],
-  "version": "1.0.0",
+  "version": "1.0.1",
   "zeroconf": [
     "_hitv-homelink-mqtt._tcp.local."
   ]

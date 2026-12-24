@@ -126,7 +126,7 @@ launch_app:
 # ─────────────────────────────────────────────────────────────────────────────
 refresh_apps:
   name: Refresh Apps
-  description: 重新向电视请求应用列表（会重写仪表盘里的应用宫格）
+  description: 重新向电视请求应用列表（前端卡片会随之刷新应用宫格）
   fields:
     device_id:
       name: Device ID

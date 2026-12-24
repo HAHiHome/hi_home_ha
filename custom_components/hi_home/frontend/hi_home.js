@@ -4,11 +4,11 @@
  * 用法：
  *   type: custom:hi_home-remote
  *   entity: remote.hitv_xxxx
- *   # 可选：如果 media_player 实体 ID 不是简单的 remote. → media_player. 替换
- *   # media_player: media_player.hitv_xxxx
+ *   # 通常不需要配置 media_player：卡片会按同设备公开状态自动关联；
+ *   # UI 添加卡片时通过下拉框选择电视即可自动填入两个实体。
  */
-const HTV_IMG_VER = "v3";
-const htvImg = (name) => `/local/hi_home/remote/${name}.png?${HTV_IMG_VER}`;
+const HTV_IMG_VER = "v4";
+const htvImg = (name) => `/hi_home_images/remote/${name}.png?${HTV_IMG_VER}`;
 
 // 页签选中态记忆：同一浏览器再次打开仪表盘时停留在上次的页签
 const HTV_TAB_STORAGE_KEY = "hi_home:tab";
@@ -30,6 +30,9 @@ const HTV_TOAST_DURATION = 5000;
 // 后者是单行 nowrap 的底部黑条，长文案在小屏手机上会溢出屏幕两侧。
 const HTV_TOAST_ID = "hi-home-toast";
 const HTV_TOAST_STYLE_ID = "hi-home-toast-style";
+
+const CARD_TAG = "hi_home-remote";
+const EDITOR_TAG = "hi_home-remote-editor";
 
 // 模块级单例：连点按键时只更新同一条提示并重新计时，不再叠加多条
 let htvToastTimer = null;
@@ -105,8 +108,9 @@ class HiHomeRemoteCard extends HTMLElement {
     this._wrapper = null;
     this._appsSignature = "";
     this._activeTab = "remote";
-    this._resizeObserver = null;
-    this._onWindowResize = () => this._applyFullBleed();
+    this._iconObjectUrls = new Map();
+    this._iconRequests = new Map();
+    this._iconGeneration = 0;
     try {
       const saved = window.localStorage.getItem(HTV_TAB_STORAGE_KEY);
       if (saved === "apps" || saved === "remote") this._activeTab = saved;
@@ -136,6 +140,7 @@ class HiHomeRemoteCard extends HTMLElement {
     // 应用列表变化时局部刷新底部应用宫格，避免整卡重绘
     if (this._config.entity && this._wrapper) {
       try {
+        this._updateTitle();
         const sig = this._appsListSignature();
         if (sig !== this._appsSignature) {
           this._appsSignature = sig;
@@ -153,54 +158,10 @@ class HiHomeRemoteCard extends HTMLElement {
     } catch (err) {
       this._renderError(err, "connectedCallback");
     }
-    window.addEventListener("resize", this._onWindowResize);
-    requestAnimationFrame(() => {
-      this._applyFullBleed();
-      this._setupFullBleedObserver();
-    });
   }
 
   disconnectedCallback() {
-    window.removeEventListener("resize", this._onWindowResize);
-    if (this._resizeObserver) {
-      this._resizeObserver.disconnect();
-      this._resizeObserver = null;
-    }
-  }
-
-  /** 找到 HA 的视图容器（hui-view），用于让背景平铺整个内容区域. */
-  _findViewElement() {
-    let el = this;
-    while (el) {
-      if (el.tagName === "HUI-VIEW" || el.tagName === "HUI-SECTIONS-VIEW") return el;
-      const root = el.getRootNode && el.getRootNode();
-      if (root && root.host) {
-        el = root.host;
-      } else {
-        el = el.parentElement;
-      }
-    }
-    return null;
-  }
-
-  /** 让卡片背景铺满整个视图宽度和高度，去掉 HA sections 卡片的外边距和圆角感. */
-  _applyFullBleed() {
-    const view = this._findViewElement();
-    const wrapper = this._wrapper;
-    if (!view || !wrapper) return;
-    const vr = view.getBoundingClientRect();
-    if (!vr.width) return;
-    // 用 fixed 脱离 sections 卡片流，铺满标题栏下方到视口底部的整个内容区；
-    // 不能依赖 view 自身高度（会被内容撑大并与 ResizeObserver 形成正反馈）。
-    const viewHeight = Math.max(0, Math.round(window.innerHeight - vr.top));
-    if (!viewHeight) return;
-    wrapper.style.position = "fixed";
-    wrapper.style.left = `${Math.round(vr.left)}px`;
-    wrapper.style.top = `${Math.round(vr.top)}px`;
-    wrapper.style.width = `${Math.round(vr.width)}px`;
-    wrapper.style.height = `${viewHeight}px`;
-    wrapper.style.overflowY = "auto";
-    wrapper.style.zIndex = "1";
+    this._releaseAppIcons();
   }
 
   /** 拦截 Safari/iOS 的双指缩放手势（gesture 事件 + 多指 touchmove）。 */
@@ -212,15 +173,6 @@ class HiHomeRemoteCard extends HTMLElement {
     el.addEventListener("touchmove", blockMultiTouch, { passive: false });
     el.addEventListener("gesturestart", (e) => e.preventDefault(), { passive: false });
     el.addEventListener("gesturechange", (e) => e.preventDefault(), { passive: false });
-  }
-
-  _setupFullBleedObserver() {
-    if (!window.ResizeObserver) return;
-    const view = this._findViewElement();
-    if (!view) return;
-    if (this._resizeObserver) this._resizeObserver.disconnect();
-    this._resizeObserver = new ResizeObserver(() => this._applyFullBleed());
-    this._resizeObserver.observe(view);
   }
 
   _renderError(err, where) {
@@ -344,6 +296,21 @@ class HiHomeRemoteCard extends HTMLElement {
         color: #666666;
         text-align: center;
         white-space: nowrap;
+      }
+      .htv-title {
+        width: 100%;
+        margin: 0 0 20px;
+        color: var(--htv-text);
+        font-size: 20px;
+        line-height: 1.4;
+        text-align: center;
+        overflow-wrap: anywhere;
+      }
+      .htv-apps-empty {
+        margin: 24px 0;
+        color: var(--htv-muted);
+        line-height: 1.6;
+        text-align: center;
       }
       /* 顶部页签：遥控器 / 应用，切换时只显示一个面板，避免上下滑动 */
       .htv-tabs {
@@ -554,7 +521,11 @@ class HiHomeRemoteCard extends HTMLElement {
     const wrapper = document.createElement("div");
     wrapper.className = "htv-remote";
 
-    // 顶部页签：遥控器 / 应用（没有应用列表时整条隐藏）
+    const title = document.createElement("h2");
+    title.className = "htv-title";
+    title.textContent = this._cardTitle();
+
+    // 两个页签始终保留；无应用时在应用页说明当前状态。
     const tabs = document.createElement("div");
     tabs.className = "htv-tabs";
     const remoteTab = this._makeTab("遥控器", "remote");
@@ -599,6 +570,7 @@ class HiHomeRemoteCard extends HTMLElement {
     const appsPane = document.createElement("div");
     appsPane.className = "htv-pane htv-pane-apps";
 
+    wrapper.appendChild(title);
     wrapper.appendChild(tabs);
     wrapper.appendChild(remotePane);
     wrapper.appendChild(appsPane);
@@ -606,6 +578,7 @@ class HiHomeRemoteCard extends HTMLElement {
     root.appendChild(wrapper);
     this._preventZoom(wrapper);
     this._wrapper = wrapper;
+    this._titleEl = title;
     this._tabsEl = tabs;
     this._remoteTab = remoteTab;
     this._appsTab = appsTab;
@@ -613,7 +586,7 @@ class HiHomeRemoteCard extends HTMLElement {
     this._appsPane = appsPane;
     this._switchTab(this._activeTab);
     this._renderApps();
-    requestAnimationFrame(() => this._applyFullBleed());
+    this._appsSignature = this._appsListSignature();
   }
 
   _makeTab(label, name) {
@@ -627,10 +600,6 @@ class HiHomeRemoteCard extends HTMLElement {
 
   _switchTab(name) {
     if (!this._remotePane || !this._appsPane) return;
-    // 电视还没上报应用列表时不允许停留在应用页
-    if (name === "apps" && this._appsTab && this._appsTab.hidden) {
-      name = "remote";
-    }
     this._activeTab = name;
     const isApps = name === "apps";
     this._remotePane.hidden = isApps;
@@ -842,50 +811,72 @@ class HiHomeRemoteCard extends HTMLElement {
   _mediaPlayerEntityId() {
     if (this._config.media_player) return this._config.media_player;
     const remoteId = this._config.entity;
-    if (remoteId && remoteId.startsWith("remote.")) {
-      return remoteId.replace("remote.", "media_player.");
-    }
-    return null;
+    if (!remoteId?.startsWith("remote.")) return null;
+    const states = this._hass?.states || {};
+    // 读取本集成公开的实体状态关联，支持两种实体被分别改名，不访问 HA 内部注册表。
+    const matches = Object.keys(states).filter((id) => id.startsWith("media_player.")
+      && states[id].attributes?.remote_entity_id === remoteId);
+    if (matches.length) return matches.length === 1 ? matches[0] : null;
+    const legacyId = remoteId.replace("remote.", "media_player.");
+    const owner = states[legacyId]?.attributes?.remote_entity_id;
+    return owner && owner !== remoteId ? null : legacyId;
+  }
+
+  _cardTitle() {
+    const states = this._hass?.states || {};
+    const mpId = this._mediaPlayerEntityId();
+    const values = [this._config.title, states[mpId]?.attributes?.friendly_name,
+      states[this._config.entity]?.attributes?.friendly_name];
+    return values.find((value) => typeof value === "string" && value.trim()) || "电视遥控器";
+  }
+
+  _updateTitle() {
+    if (this._titleEl) this._titleEl.textContent = this._cardTitle();
   }
 
   _currentApps() {
     const mpId = this._mediaPlayerEntityId();
-    if (!mpId || !this._hass) return [];
-    const state = this._hass.states[mpId];
-    return (state && state.attributes && state.attributes.apps) || [];
+    const apps = this._hass?.states?.[mpId]?.attributes?.apps;
+    return Array.isArray(apps) ? apps.filter((app) => app && typeof app.name === "string"
+      && typeof app.package === "string" && app.name && app.package) : [];
   }
 
   _appsListSignature() {
-    return this._currentApps()
-      .map((a) => `${a.package}:${a.icon_url || ""}`)
-      .join("|");
+    const mpId = this._mediaPlayerEntityId();
+    const state = this._hass?.states?.[mpId];
+    return JSON.stringify([mpId, !!state, state?.state,
+      this._currentApps().map((app) => [app.package, app.name, app.icon_url || ""])]);
   }
 
   _renderApps() {
     if (!this._appsPane) return;
+    this._releaseAppIcons();
     const apps = this._currentApps();
-
-    // 无应用列表时：清空应用面板，并整条隐藏页签（只剩一个页面就没必要分 tab）
-    if (!apps.length) {
-      this._appsPane.innerHTML = "";
-      this._appsTab.hidden = true;
-      this._tabsEl.hidden = true;
-      if (this._activeTab === "apps") this._switchTab("remote");
-      return;
-    }
 
     this._appsTab.hidden = false;
     this._tabsEl.hidden = false;
-
-    let grid = this._appsPane.querySelector(".htv-apps");
-    if (!grid) {
-      grid = document.createElement("div");
-      grid.className = "htv-apps";
-      this._appsPane.appendChild(grid);
+    this._appsPane.replaceChildren();
+    const mpId = this._mediaPlayerEntityId();
+    if (!apps.length) {
+      const empty = document.createElement("p");
+      empty.className = "htv-apps-empty";
+      empty.setAttribute("role", "status");
+      const states = this._hass?.states || {};
+      // remote 与 media_player 实体都不存在：通常是对应电视已被删除，
+      // 卡片是用户手动加进仪表盘的，集成不会自动清理，只能提示手动移除。
+      const entitiesMissing = !states[this._config.entity] && !states[mpId];
+      empty.textContent = entitiesMissing
+        ? "未找到对应的电视实体，可能已删除该设备，请在仪表盘编辑模式中移除此卡片。"
+        : !states[mpId]
+          ? "电视的应用信息尚未就绪，请稍后重试。"
+          : "尚未获取应用列表，请确认电视已开机，稍后重试。";
+      this._appsPane.appendChild(empty);
+      return;
     }
 
-    grid.innerHTML = "";
-    const mpId = this._mediaPlayerEntityId();
+    const grid = document.createElement("div");
+    grid.className = "htv-apps";
+    this._appsPane.appendChild(grid);
     apps.forEach((app) => grid.appendChild(this._makeAppBtn(app, mpId)));
   }
 
@@ -897,7 +888,8 @@ class HiHomeRemoteCard extends HTMLElement {
 
     const img = document.createElement("img");
     img.className = "htv-app-icon";
-    img.src = app.icon_url || htvImg("ic_menu");
+    img.src = htvImg("ic_menu");
+    if (app.icon_url) this._loadAppIcon(img, app.icon_url);
     img.alt = app.name;
     img.loading = "lazy";
 
@@ -912,6 +904,43 @@ class HiHomeRemoteCard extends HTMLElement {
       this._callService("media_player", "select_source", { source: app.name }, mpId);
     });
     return btn;
+  }
+
+  _releaseAppIcons() {
+    this._iconGeneration += 1;
+    for (const url of this._iconObjectUrls.values()) URL.revokeObjectURL(url);
+    for (const request of this._iconRequests.values()) request.controller.abort();
+    this._iconObjectUrls.clear();
+    this._iconRequests.clear();
+  }
+
+  async _loadAppIcon(img, path) {
+    // img.src 不会自动携带 HA 鉴权信息；只允许请求本集成的同源私有接口。
+    if (!/^\/api\/hi_home\/icons\/[0-9a-f]{64}\/[0-9a-f]{64}\.png(?:\?v=[0-9a-f]{8})?$/.test(path)
+      || !this._hass?.fetchWithAuth) return;
+    const generation = this._iconGeneration;
+    let request = this._iconRequests.get(path);
+    if (!request) {
+      const controller = new AbortController();
+      const promise = (async () => {
+        const response = await this._hass.fetchWithAuth(path, { signal: controller.signal });
+        if (!response.ok) throw new Error("应用图标读取失败");
+        const blob = await response.blob();
+        if (!["image/png", "image/jpeg", "image/webp"].includes(blob.type) || blob.size > 262144) return null;
+        if (generation !== this._iconGeneration) return null;
+        const url = URL.createObjectURL(blob);
+        this._iconObjectUrls.set(path, url);
+        return url;
+      })();
+      request = { controller, promise };
+      this._iconRequests.set(path, request);
+    }
+    try {
+      const url = await request.promise;
+      if (url && generation === this._iconGeneration) img.src = url;
+    } catch (ignored) {
+      // 未授权、缓存缺失或卡片已卸载时保留通用图标，不回退到公开 /local/ URL。
+    }
   }
 
   _bindPress(el, callback, opts = {}) {
@@ -983,15 +1012,185 @@ class HiHomeRemoteCard extends HTMLElement {
     this._hass.callService(domain, service, serviceData, { entity_id: entityId });
   }
 
+  static getConfigElement() {
+    return document.createElement(EDITOR_TAG);
+  }
+
+  static getStubConfig(hass) {
+    const states = hass?.states || {};
+    const pair = Object.entries(states).find(([id, state]) => id.startsWith("media_player.")
+      && state.attributes?.remote_entity_id?.startsWith("remote.")
+      && states[state.attributes.remote_entity_id]);
+    const entity = pair?.[1].attributes.remote_entity_id
+      || Object.keys(states).find((id) => id.startsWith("remote.") && states[id].attributes?.connection_status);
+    const config = { type: "custom:hi_home-remote", entity: entity || "remote.tv" };
+    if (pair) config.media_player = pair[0];
+    return config;
+  }
+
   getCardSize() {
     return 8;
   }
 }
 
+/** 添加/编辑卡片时的图形化配置：只需从下拉框选择电视，不用手写 YAML 实体 ID. */
+class HiHomeRemoteCardEditor extends HTMLElement {
+  constructor() {
+    super();
+    this._config = {};
+    this._hass = null;
+    this._signature = "";
+  }
+
+  setConfig(config) {
+    this._config = config || {};
+    this._signature = "";
+    this._render();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    this._render();
+  }
+
+  connectedCallback() {
+    this._render();
+  }
+
+  _tvOptions() {
+    const states = this._hass?.states || {};
+    const options = [];
+    const byRemote = new Map();
+    for (const [id, state] of Object.entries(states)) {
+      if (!id.startsWith("media_player.")) continue;
+      const remoteId = state.attributes?.remote_entity_id;
+      if (typeof remoteId !== "string" || !remoteId.startsWith("remote.") || !states[remoteId]) {
+        continue;
+      }
+      if (byRemote.has(remoteId)) continue;
+      const name = state.attributes?.friendly_name
+        || states[remoteId].attributes?.friendly_name
+        || remoteId;
+      const item = { remoteId, mediaId: id, name };
+      byRemote.set(remoteId, item);
+      options.push(item);
+    }
+    const current = this._config?.entity;
+    if (current && states[current] && !byRemote.has(current)) {
+      options.push({
+        remoteId: current,
+        mediaId: null,
+        name: states[current].attributes?.friendly_name || current,
+      });
+    }
+    options.sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN"));
+    const counts = new Map();
+    options.forEach((option) => counts.set(option.name, (counts.get(option.name) || 0) + 1));
+    return options.map((option) => ({
+      ...option,
+      label: counts.get(option.name) > 1
+        ? `${option.name}（${option.remoteId}）`
+        : option.name,
+    }));
+  }
+
+  _render() {
+    if (!this._hass) return;
+    const options = this._tvOptions();
+    const current = this._config?.entity || "";
+    const signature = JSON.stringify([
+      current,
+      options.map((option) => [option.remoteId, option.mediaId, option.label]),
+    ]);
+    if (signature === this._signature) return;
+    this._signature = signature;
+
+    const root = this.shadowRoot || this.attachShadow({ mode: "open" });
+    root.innerHTML = "";
+    const style = document.createElement("style");
+    style.textContent = `
+      :host { display: block; }
+      .htv-editor { display: flex; flex-direction: column; gap: 8px; padding: 4px 0 8px; }
+      .htv-editor-label { font-size: 14px; color: var(--primary-text-color, #212121); }
+      .htv-editor-select { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--divider-color, #ccc); background: var(--card-background-color, #fff); color: var(--primary-text-color, #212121); font: inherit; font-size: 14px; }
+      .htv-editor-help { font-size: 12px; line-height: 1.5; color: var(--secondary-text-color, #727272); }
+    `;
+    const wrap = document.createElement("div");
+    wrap.className = "htv-editor";
+    const label = document.createElement("label");
+    label.className = "htv-editor-label";
+    label.textContent = "选择电视";
+    const select = document.createElement("select");
+    select.className = "htv-editor-select";
+    select.setAttribute("aria-label", "选择电视");
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = options.length ? "请选择一台电视" : "未发现已绑定的 HiHome 电视";
+    select.appendChild(placeholder);
+    options.forEach((option) => {
+      const el = document.createElement("option");
+      el.value = option.remoteId;
+      el.textContent = option.label;
+      select.appendChild(el);
+    });
+    select.value = options.some((option) => option.remoteId === current) ? current : "";
+    select.addEventListener("change", () => {
+      const remoteId = select.value;
+      if (!remoteId) return;
+      const option = options.find((item) => item.remoteId === remoteId);
+      const nextConfig = {
+        ...this._config,
+        type: "custom:hi_home-remote",
+        entity: remoteId,
+      };
+      if (option?.mediaId) nextConfig.media_player = option.mediaId;
+      else delete nextConfig.media_player;
+      this._config = nextConfig;
+      this._signature = "";
+      this.dispatchEvent(new CustomEvent("config-changed", {
+        detail: { config: nextConfig },
+        bubbles: true,
+        composed: true,
+      }));
+    });
+    const help = document.createElement("div");
+    help.className = "htv-editor-help";
+    help.textContent = "选择已绑定的电视即可，对应的遥控器与媒体实体会自动关联。";
+    wrap.appendChild(label);
+    wrap.appendChild(select);
+    wrap.appendChild(help);
+    root.appendChild(style);
+    root.appendChild(wrap);
+  }
+}
+
 // add_extra_js_url 与 lovelace resources 可能各加载一次，重复 define 会抛
 // NotSupportedError 并让整套卡片注册回滚，这里做幂等保护。
-if (!customElements.get("hi_home-remote")) {
-  customElements.define("hi_home-remote", HiHomeRemoteCard);
+function registerHiHomeCard() {
+  // HA 2026 前端启动时会把原生 customElements 替换成自己的 polyfill registry。
+  // 本模块由 add_extra_js_url 提前加载，若抢在 app.js 之前 define，注册会落在旧
+  // registry 上，随后卡片选择器报 "Custom element not found"。等 HA 启动后再注册。
+  if (!window.CustomElementRegistryPolyfill && !customElements.get("home-assistant")) {
+    return false;
+  }
+  if (!customElements.get(CARD_TAG)) {
+    customElements.define(CARD_TAG, HiHomeRemoteCard);
+  }
+  if (!customElements.get(EDITOR_TAG)) {
+    customElements.define(EDITOR_TAG, HiHomeRemoteCardEditor);
+  }
+  return true;
+}
+
+if (!registerHiHomeCard()) {
+  let attempts = 0;
+  const timer = setInterval(() => {
+    attempts += 1;
+    if (registerHiHomeCard() || attempts >= 600) clearInterval(timer);
+  }, 50);
+  window.addEventListener?.("load", () => {
+    if (registerHiHomeCard()) clearInterval(timer);
+  }, { once: true });
 }
 
 window.customCards = window.customCards || [];

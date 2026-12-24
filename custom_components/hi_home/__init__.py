@@ -1,42 +1,32 @@
 """TV Control - 通过 MQTT+TLS 直连电视内嵌 Broker 的集成（HomeLink 服务）."""
+import asyncio
 import hashlib
 import logging
 from pathlib import Path
 
 import voluptuous as vol
 
+from homeassistant.components import frontend
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.typing import ConfigType
 
 from .apps import AppListManager
-from .dashboard import (
-    async_delete_apps_dashboard_card,
-    async_delete_remote_dashboard_card,
-    async_ensure_remote_images,
-    async_get_state_store,
-)
+from .dashboard import AppIconView, remote_image_static_path
 from .const import (
     APP_LAUNCH_TYPE_AUTO,
     APP_LAUNCH_TYPE_PACKAGE,
-    CONF_ADD_TO_DASHBOARD,
     CONF_APP_ID,
-    CONF_DASHBOARD_ID,
     CONF_DEVICE_ID,
     CONF_HOST,
     CONF_LAUNCH_TYPE,
     CONF_MQTT_PASSWORD,
     CONF_MQTT_USERNAME,
-    CONF_NEW_VIEW_PATH,
-    CONF_NEW_VIEW_TITLE,
     CONF_PORT,
-    CONF_VIEW_PATH,
     DOMAIN,
     KEY_MAP,
     MQTT_PORT,
@@ -105,9 +95,11 @@ def _find_entry_data(hass: HomeAssistant, target: str) -> dict | None:
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the TV Control component."""
     hass.data.setdefault(DOMAIN, {})
+    if not hass.data[DOMAIN].get("_api_registered"):
+        hass.http.register_view(AppIconView(hass))
+        hass.data[DOMAIN]["_api_registered"] = True
 
-    # HA 完全启动后再注册前端资源；此时 Lovelace 已初始化，
-    # 比在 async_setup 早期直接注册更可靠。
+    # 启动完成后再尝试注册模块；配置条目加载时也会调用，注册锁保证只完成一次。
     async def _setup_frontend(_event=None):
         await _async_register_frontend(hass)
 
@@ -119,112 +111,51 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
+def _frontend_module_url(frontend_dir: Path) -> str:
+    """在线程池读取前端模块并生成内容版本，避免重启升级后继续加载旧入口。"""
+    digest = hashlib.sha256()
+    digest.update(b"hi_home.js")
+    digest.update((frontend_dir / "hi_home.js").read_bytes())
+    return f"/hi_home_static/hi_home.js?v={digest.hexdigest()[:12]}"
+
+
 async def _async_register_frontend(hass: HomeAssistant) -> None:
-    """注册集成自带的前端 JS 资源，让 Lovelace 能加载 custom:hi_home-remote 卡片.
+    """通过官方前端扩展加载模块，不读取或修改 Lovelace 配置与资源集合。"""
+    domain_data = hass.data.setdefault(DOMAIN, {})
+    async with domain_data.setdefault("_frontend_lock", asyncio.Lock()):
+        if domain_data.get("_frontend_registered"):
+            return
 
-    HA 2026 通过 Lovelace resources 注册 JS 模块（res_type=module）；manifest.json
-    需要声明 frontend/http 依赖。
-
-    注意：不要用 add_extra_js_url。它会把 import(hi_home.js) 塞进 index.html，
-    在页面解析阶段就执行——早于 HA 前端安装 scoped-custom-element-registry
-    polyfill（该 polyfill 会替换 window.customElements 和 window.HTMLElement）。
-    hi_home.js 一旦抢先加载，卡片会被定义进随后被替换掉的原生注册表，
-    HA 检查 customElements 时找不到 hi_home-remote，表现就是偶发「配置错误」。
-    只走 Lovelace resources 加载，时序上一定在 polyfill 安装之后。
-    """
-    if hass.data.get(DOMAIN, {}).get("_frontend_registered"):
-        return
-
-    frontend_dir = Path(__file__).resolve().parent / "frontend"
-    if not frontend_dir.is_dir():
-        _LOGGER.warning("[Frontend] 前端资源目录不存在: %s", frontend_dir)
-        return
-
-    # 用文件内容哈希做版本号，避免浏览器缓存旧的 hi_home.js，
-    # 导致升级后页面仍是旧样式（表现为"改了没变化"）。
-    js_path = frontend_dir / "hi_home.js"
-    try:
-        version = await hass.async_add_executor_job(
-            lambda: hashlib.sha256(js_path.read_bytes()).hexdigest()[:10]
-        )
-    except OSError:
-        version = "0"
-    _LOGGER.debug("[Frontend] hi_home.js 版本 %s", version)
-
-    url = f"/hi_home_static/hi_home.js?v={version}"
-
-    try:
-        await hass.http.async_register_static_paths(
-            [StaticPathConfig("/hi_home_static", str(frontend_dir), False)]
-        )
-    except Exception as exc:  # noqa: BLE001
-        _LOGGER.warning("[Frontend] 注册静态路径失败: %s", exc)
-        return
-
-    async def _ensure_resource(_now=None):
-        """等待 Lovelace resources 加载完成后再注册/更新 JS 模块."""
+        component_dir = Path(__file__).parent
+        frontend_dir = component_dir / "frontend"
         try:
-            lovelace = hass.data.get("lovelace")
-            if lovelace is None:
-                async_call_later(hass, 5, _ensure_resource)
-                return
+            module_url = await hass.async_add_executor_job(_frontend_module_url, frontend_dir)
+        except OSError as exc:
+            _LOGGER.warning("[Frontend] 读取前端模块失败: %s", exc)
+            return
 
-            # HA 2026.5.1+ 中 hass.data["lovelace"] 是字典；旧版是 LovelaceData 对象。
-            # 两种结构都要兼容，否则 resources 注册会被静默跳过。
-            # LovelaceData 的属性叫 resource_mode（不是 mode），按属性名兼容两种结构。
-            if isinstance(lovelace, dict):
-                mode = lovelace.get("mode") or lovelace.get("resource_mode")
-                resources = lovelace.get("resources")
-            else:
-                mode = getattr(lovelace, "resource_mode", None)
-                resources = getattr(lovelace, "resources", None)
-
-            if mode and mode != "storage":
-                _LOGGER.info("[Frontend] Lovelace 为 YAML 模式，跳过 resources 注册")
-                hass.data[DOMAIN]["_frontend_registered"] = True
-                return
-
-            if resources is None:
-                hass.data[DOMAIN]["_frontend_registered"] = True
-                return
-
-            # DictStorageCollection 在首次访问时还没读盘，async_items() 会返回空列表，
-            # 导致每次启动都判定“没有资源”而新建一条（重复条目就是这么堆出来的）。
-            # async_get_info() 内部会 await _async_ensure_loaded，先调它把数据读进来。
-            await resources.async_get_info()
-
-            # 历史版本每次启动都会新增一条资源，导致 lovelace_resources 里堆出多条
-            # 同域资源（旧 ?v= 的模块同样会被浏览器加载，旧 CSS/旧逻辑会跟新版打架，
-            # 表现为“改了样式却没生效”）。这里收敛成只保留当前版本那一条：
-            # 与目标 url 完全一致的复用它，其余的一律删掉，一条都没有才新建。
-            existing = [
-                r
-                for r in resources.async_items()
-                if r["url"].startswith("/hi_home_static/")
-            ]
-            kept = False
-            removed = 0
-            for r in existing:
-                if not kept and r["url"] == url:
-                    kept = True
-                    continue
-                await resources.async_delete_item(r["id"])
-                removed += 1
-            if not kept:
-                await resources.async_create_item(
-                    {"res_type": "module", "url": url}
+        if not domain_data.get("_static_registered"):
+            try:
+                await hass.http.async_register_static_paths(
+                    [
+                        StaticPathConfig("/hi_home_static", str(frontend_dir), False),
+                        remote_image_static_path(component_dir),
+                    ]
                 )
-            _LOGGER.info(
-                "[Frontend] hi_home.js 前端资源就绪，版本 %s（清理重复/过期 %s 条）",
-                version,
-                removed,
-            )
+                domain_data["_static_registered"] = True
+            except Exception as exc:  # noqa: BLE001
+                _LOGGER.warning("[Frontend] 注册静态路径失败: %s", exc)
+                return
 
-            hass.data[DOMAIN]["_frontend_registered"] = True
+        try:
+            frontend.add_extra_js_url(hass, module_url)
         except Exception as exc:  # noqa: BLE001
-            _LOGGER.warning("[Frontend] 注册 Lovelace 资源失败: %s", exc)
-
-    await _ensure_resource()
+            _LOGGER.warning("[Frontend] 注册前端模块失败: %s", exc)
+            return
+        # 模块属于整个集成；卸载某台电视不移除，避免影响其他电视与现有卡片。
+        domain_data["_frontend_url"] = module_url
+        domain_data["_frontend_registered"] = True
+        _LOGGER.info("[Frontend] 自定义卡片模块已注册: %s", module_url)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -233,11 +164,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # 注册集成自带的前端资源（自定义遥控器卡片），只需在首次加载时执行一次。
     await _async_register_frontend(hass)
-
-    # 每次启动同步一次遥控器图片素材，确保集成升级后 /local 下的图片随之更新。
-    if not hass.data[DOMAIN].get("_remote_images_ensured"):
-        await async_ensure_remote_images(hass)
-        hass.data[DOMAIN]["_remote_images_ensured"] = True
 
     device_id = entry.data[CONF_DEVICE_ID]
     host = entry.data[CONF_HOST]
@@ -366,55 +292,17 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return unload_ok
 
 
-async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """配置项被真正删除时，清理本集成写入仪表盘的卡片.
-
-    只能放在这里：async_will_remove_from_hass 在 HA 重启 / 集成重载 /
-    实体重载时同样会被调用，若在那里删除卡片，而重建只发生在绑定流程中，
-    重启一次仪表盘就会变成空白页。
-    """
-    ent_reg = er.async_get(hass)
-    for entity in list(ent_reg.entities.values()):
-        if entity.config_entry_id != entry.entry_id:
-            continue
-        try:
-            if entity.entity_id.startswith("remote."):
-                await async_delete_remote_dashboard_card(hass, entity.entity_id)
-            elif entity.entity_id.startswith("media_player."):
-                await async_delete_apps_dashboard_card(hass, entity.entity_id)
-        except Exception as exc:  # noqa: BLE001
-            _LOGGER.warning(
-                "[Dashboard] 删除配置项时清理 %s 的卡片失败: %s",
-                entity.entity_id, exc,
-            )
-
-    # 顺手清掉持久化的落地记录，避免条目删了记录还在
-    try:
-        await async_get_state_store(hass).async_remove(entry.entry_id)
-    except Exception as exc:  # noqa: BLE001
-        _LOGGER.warning("[Dashboard] 清理仪表盘落地记录失败: %s", exc)
-
-
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """迁移旧版本配置项.
 
-    版本 3 -> 4：增加仪表盘卡片相关字段，旧条目默认不再自动添加卡片，
-    避免升级后突然修改用户仪表盘布局。
-    版本 4 -> 5：条目增加 port（电视端 mDNS TXT 广播的 MQTT 端口），
-    旧条目一律按 37771 保底值补齐。
+    版本 5 之前的条目补齐 port（电视端 mDNS TXT 广播的 MQTT 端口），
+    旧条目一律按 37771 保底值；已废弃的仪表盘字段不再新增，旧条目原有字段保留。
     """
     if entry.version >= 5:
         return True
 
     data = {**entry.data}
-    if entry.version < 4:
-        data.setdefault(CONF_ADD_TO_DASHBOARD, False)
-        data.setdefault(CONF_DASHBOARD_ID, None)
-        data.setdefault(CONF_VIEW_PATH, None)
-        data.setdefault(CONF_NEW_VIEW_TITLE, None)
-        data.setdefault(CONF_NEW_VIEW_PATH, None)
-    if entry.version < 5:
-        data.setdefault(CONF_PORT, MQTT_PORT)
+    data.setdefault(CONF_PORT, MQTT_PORT)
 
     hass.config_entries.async_update_entry(entry, data=data, version=5)
     _LOGGER.info("Migrated hi_home config entry %s to version 5", entry.entry_id)
