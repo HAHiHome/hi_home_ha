@@ -41,11 +41,6 @@
       "device_already_bound": "当前已绑定 {name}，无需重复添加。"
     }
   },
-  "selector": {
-    "manual_ip_hint": {
-      "value": "如未找到想连接的电视，可通过输入电视的 IP 地址来完成绑定。"
-    }
-  },
   "services": {
     "send_command": {
       "name": "发送按键",

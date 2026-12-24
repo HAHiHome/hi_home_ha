@@ -195,7 +195,7 @@ git show <version>:custom_components/hi_home/manifest.json | grep version
 | 卡片范围与旧 `full_bleed` | 在包含其他卡片的视图中验证遥控器局限于自身分区；旧配置仍有 `full_bleed: true` 时也不遮挡其他卡片 | 全视图覆盖、内部视图容器查找及其 ResizeObserver 已删除；不修改用户旧 YAML，旧开关被忽略 |
 | 文件系统操作 | 证书检查、SSL 构建、图标读写和路径检查在线程池执行；真实 HA 运行时检查日志，无相关阻塞 I/O 告警 | 不恢复旧孤儿仪表盘文件迁移、后台扫盘或清理用户 section 的逻辑 |
 
-本次本地核验记录：源码版本为 `1.0.1`，81 条业务测试、17 条前端测试及 `git diff --check` 通过。业务测试中也会调用前端套件，不能把两组数量当作互不重复的测试总数；以后发版须重新运行并更新记录。本地通过不代表真实 HA、电视、HTTP 鉴权、HACS / Hassfest CI 或 GitHub Release 已完成。
+本次本地核验记录：源码版本为 `1.0.2`，81 条业务测试、18 条前端测试及 `git diff --check` 通过。业务测试中也会调用前端套件，不能把两组数量当作互不重复的测试总数；以后发版须重新运行并更新记录。本地通过不代表真实 HA、电视、HTTP 鉴权、HACS / Hassfest CI 或 GitHub Release 已完成。
 
 自动加载的额外验收：模块读取和内容版本计算在线程池执行；并发启动/多设备加载只注册一次；失败后可重试；卸载一台电视不移除共享模块。旧手动 HiHome 资源不得自动删改，应测试旧资源与自动入口共存时卡片不重复注册。资源 URL 可访问不等于模块已执行，必须确认浏览器请求和 `customElements.get("hi_home-remote")` 正常、`customElements.get("hi_home-dashboard-setup")` 未注册，且卡片选择器不再列出旧添加助手；安全模式不作为自定义模块加载验收环境。
 
