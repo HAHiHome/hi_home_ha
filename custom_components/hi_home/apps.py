@@ -2,9 +2,8 @@
 
 职责（只做应用列表这一件事，不持有 HA 实体）：
   - 向电视发布 getapps 请求，接收电视回推的 apps 列表并缓存；
-  - 把 base64 PNG 图标落盘到 <config>/www/hi_home/apps/，
-    供 Lovelace 卡片用 /local/ URL 引用（图标不进实体属性，避免状态体积爆炸）；
-  - 应用列表变化时通知订阅者（media_player 实体、仪表盘写入逻辑）；
+  - 把图标存入每台电视独立的私有缓存，通过鉴权接口提供给卡片；
+  - 应用列表变化时通知 media_player 实体，不修改仪表盘配置；
   - 把"应用名 / 包名"统一解析成 launchapp 的 (type, id)。
 
 数据流：
@@ -51,6 +50,7 @@ from .const import (
     APP_CACHE_STORAGE_KEY,
     APP_CACHE_STORAGE_VERSION,
     APP_ICON_DIR,
+    APP_ICON_MAX_BYTES,
     APP_ICON_URL_PREFIX,
     APP_LAUNCH_TYPE_AUTO,
     APP_LAUNCH_TYPE_PACKAGE,
@@ -82,8 +82,19 @@ Publisher = Callable[[str, str], Awaitable[None]]
 
 
 def _icon_filename(package: str) -> str:
-    """把包名转成安全的图标文件名."""
-    return f"{_UNSAFE_FILENAME_CHARS.sub('_', package)}.png"
+    """使用包名哈希，避免路径穿越、超长文件名及字符替换造成碰撞。"""
+    return f"{hashlib.sha256(package.encode()).hexdigest()}.png"
+
+
+def icon_content_type(data: bytes) -> str | None:
+    """仅接收栅格图标，不允许 HTML 或 SVG 等主动内容。"""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
 
 
 class AppListManager:
@@ -116,8 +127,7 @@ class AppListManager:
             f"{APP_CACHE_STORAGE_KEY}.{_UNSAFE_FILENAME_CHARS.sub('_', device_id)}",
         )
 
-        # 本管理器写过的图标文件名。卸载应用后的图标清理只动这些文件，
-        # 避免多台电视共用 www/hi_home/apps 时互相删掉对方的图标。
+        # 清理只处理本管理器登记过的图标，设备之间使用独立目录。
         self._written_icons: set[str] = set()
 
         # 由 TVRemote 在创建 MQTT 客户端后注入，管理器自身不建连接
@@ -126,8 +136,11 @@ class AppListManager:
         # 订阅者：应用列表变化时逐个回调（同步、无参）
         self._listeners: list[Callable[[], None]] = []
 
-        # 图标落盘目录：<config>/www/hi_home/apps
-        self._icon_dir = Path(hass.config.path("www")) / APP_ICON_DIR
+        # 设备标识不直接进入路径，避免跨设备覆盖及不可信路径字符。
+        self._icon_cache_key = hashlib.sha256(device_id.encode()).hexdigest()
+        self._icon_dir = (
+            Path(hass.config.path(".storage")) / APP_ICON_DIR / self._icon_cache_key
+        )
 
         # 一次 getapps 请求对应一个 Event，电视回推时 set
         self._response_event: asyncio.Event | None = None
@@ -188,11 +201,15 @@ class AppListManager:
             package = str(raw.get("package") or "").strip()
             if not name or not package:
                 continue
-            icon_url = raw.get("icon_url")
-            if not isinstance(icon_url, str) or not icon_url:
-                icon_url = None
-            elif _icon_filename(package) not in existing_icons:
-                icon_url = None
+            # 不复用缓存里的 /local/、外部 URL 或过期签名。仅私有文件存在时重建 URL。
+            filename = _icon_filename(package)
+            icon_url = None
+            if filename in existing_icons:
+                version = await self._hass.async_add_executor_job(
+                    self._cached_icon_version, filename
+                )
+                if version is not None:
+                    icon_url = self._icon_url(filename, version)
             apps.append({"name": name, "package": package, "icon_url": icon_url})
 
         if not apps:
@@ -235,6 +252,20 @@ class AppListManager:
             _LOGGER.warning(
                 "[Apps] %s 写入本地应用缓存失败: %s", self._device_id, err
             )
+
+    def _cached_icon_version(self, filename: str) -> str | None:
+        """检查与读取均在线程池中执行，缓存损坏或被删除时只丢弃图标。"""
+        try:
+            path = self._icon_dir / filename
+            if path.is_symlink():
+                return None
+            with path.open("rb") as stream:
+                content = stream.read(APP_ICON_MAX_BYTES + 1)
+            if len(content) > APP_ICON_MAX_BYTES or icon_content_type(content) is None:
+                return None
+            return hashlib.sha256(content).hexdigest()[:8]
+        except OSError:
+            return None
 
     def _list_icon_files_sync(self) -> set[str]:
         """列出已落盘的图标文件名（线程池执行，目录不存在时返回空集）."""
@@ -484,7 +515,7 @@ class AppListManager:
     async def _parse_payload(
         self, payload: str
     ) -> tuple[str | None, list[dict] | None]:
-        """解析 {"type": "0"|"1", "apps": [...]}，并把图标落盘成可被 /local/ 引用的 URL.
+        """解析应用列表，并把图标保存为只能鉴权读取的私有 URL。
 
         返回值 (app_type, apps)：
           - (None, None)：payload 非法（JSON 错误 / 不是对象 / 既无 type 也缺 apps）；
@@ -558,7 +589,7 @@ class AppListManager:
     # ────────────────────────── 图标落盘 ──────────────────────────
 
     async def _async_save_icon(self, package: str, raw_icon: object) -> str | None:
-        """把单张图标写入 www 目录（在线程池执行，避免阻塞事件循环）."""
+        """在线程池保存单张私有图标，避免阻塞事件循环。"""
         if not isinstance(raw_icon, str) or not raw_icon.strip():
             return None
         url = await self._hass.async_add_executor_job(
@@ -572,8 +603,7 @@ class AppListManager:
     async def _async_prune_icons(self, apps: list[dict]) -> None:
         """删除已卸载应用遗留的图标文件.
 
-        只处理本管理器写过的文件（见 _written_icons），多台电视共用同一个
-        www/hi_home/apps 目录时不会误删其它电视的图标。
+        只处理本管理器写过的文件（见 _written_icons），不会清理其他电视的目录。
         写失败/删失败只记日志，不影响应用列表本身。
         """
         valid = {_icon_filename(app["package"]) for app in apps}
@@ -605,7 +635,7 @@ class AppListManager:
         return removed
 
     def _save_icon_sync(self, package: str, raw_icon: str) -> str | None:
-        """解码 base64 并写入 www 目录，返回带内容哈希的 /local/ URL.
+        """解码 base64 并写入私有目录，返回带内容哈希的鉴权 URL。
 
         说明：
           - 写失败只丢图标（卡片回退成 mdi 图标），不影响应用列表本身；
@@ -617,6 +647,9 @@ class AppListManager:
                 encoded = encoded[len(prefix):]
                 break
         # 去掉换行/空格（部分端会用 76 列折行的 base64）
+        if len(encoded) > APP_ICON_MAX_BYTES * 2:
+            _LOGGER.warning("[Apps] %s 的图标过大，忽略", package)
+            return None
         encoded = "".join(encoded.split())
 
         try:
@@ -625,10 +658,17 @@ class AppListManager:
             _LOGGER.warning("[Apps] %s 的图标 base64 解码失败: %s", package, err)
             return None
 
+        if len(icon_bytes) > APP_ICON_MAX_BYTES or icon_content_type(icon_bytes) is None:
+            _LOGGER.warning("[Apps] %s 的图标格式或大小不符合要求，忽略", package)
+            return None
+
         filename = _icon_filename(package)
         path = self._icon_dir / filename
         try:
             self._icon_dir.mkdir(parents=True, exist_ok=True)
+            if path.is_symlink():
+                _LOGGER.warning("[Apps] 图标缓存路径是符号链接，忽略: %s", path)
+                return None
             if not path.exists() or path.read_bytes() != icon_bytes:
                 path.write_bytes(icon_bytes)
         except OSError as err:
@@ -636,4 +676,8 @@ class AppListManager:
             return None
 
         version = hashlib.sha256(icon_bytes).hexdigest()[:8]
-        return f"{APP_ICON_URL_PREFIX}/{filename}?v={version}"
+        return self._icon_url(filename, version)
+
+    def _icon_url(self, filename: str, version: str) -> str:
+        """URL 不含凭据；前端必须用当前登录身份读取。"""
+        return f"{APP_ICON_URL_PREFIX}/{self._icon_cache_key}/{filename}?v={version}"

@@ -7,13 +7,12 @@
   - select_source / play_media：发布 launchapp 指令启动应用（应用名或包名）
   - turn_off：发 KEY_POWER（开关机切换语义）
   - 不提供远程开机：电视关机后 HomeLink 内嵌 Broker 不存在，MQTT 指令无法送达
-  - 应用列表到手/变化后，重写仪表盘里的应用宫格 section（图标用 /local/ 图片卡）
+  - 应用列表变化时只更新实体状态，由前端卡片刷新宫格，不改写仪表盘
 
 数据来源说明：
   应用列表由 AppListManager 统一缓存（与 remote 实体共用同一条 MQTT 连接），
   本实体只订阅它的变化回调，不自己建连接、不自己解析 JSON。
 """
-import asyncio
 import logging
 
 from homeassistant.components.media_player import (
@@ -29,22 +28,12 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .apps import AppListManager
 from .const import (
     APP_LAUNCH_TYPE_AUTO,
-    APP_LIST_TIMEOUT,
-    CONF_ADD_TO_DASHBOARD,
-    CONF_DASHBOARD_ID,
     CONF_DEVICE_ID,
-    CONF_NEW_VIEW_PATH,
-    CONF_NEW_VIEW_TITLE,
-    CONF_VIEW_PATH,
     DOMAIN,
     KEY_MUTE,
     KEY_POWER,
     KEY_VOLUMEDOWN,
     KEY_VOLUMEUP,
-)
-from .dashboard import (
-    async_delete_apps_dashboard_card,
-    async_patch_remote_card_media_player,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -67,7 +56,7 @@ class TVMediaPlayer(MediaPlayerEntity):
       - _attr_name = None：实体显示名继承设备名（与 remote 实体一致）
       - unique_id 后缀 _media_player：避免与 remote 实体冲突
       - device_info 与 remote 使用同一 (DOMAIN, device_id)，归到同一个设备页
-      - 应用列表只存 name/package/icon_url，base64 图标留在 www 目录，
+      - 应用列表只存 name/package/icon_url，base64 图标留在私有缓存目录，
         避免实体状态超过 HA 的 16KB 属性上限
     """
 
@@ -98,22 +87,14 @@ class TVMediaPlayer(MediaPlayerEntity):
         self._attr_media_content_id = None
         self._state = STATE_ON
 
-        # 最近一次写入仪表盘时用的应用签名，用于跳过无变化的重复写入
-        self._apps_dashboard_signature: str | None = None
         # 上一次已知的包名集合：用于在日志里明确指出新增/卸载了哪些应用
         # （应用列表靠 remote 实体的 60 秒轮询刷新，日志是排障第一入口）
         self._known_packages: set[str] = set()
-        # 是否已向遥控器卡片补写 media_player 实体 ID
-        self._remote_card_patched = False
 
     # ────────────────────────── 生命周期 ──────────────────────────
 
     async def async_added_to_hass(self) -> None:
-        """实体注册到 HA 后：订阅应用列表变化，并异步写入应用宫格卡片.
-
-        仪表盘写入等 5 秒再操作，给 remote 实体的遥控器卡片预留创建/保存时间，
-        降低两个实体并发读写同一视图的冲突概率（暂不引入文件锁）。
-        """
+        """订阅应用列表变化并登记实体，不读取或修改仪表盘配置。"""
         if self._app_manager is not None:
             self._app_manager.register_listener(self._handle_apps_updated)
         # 登记本实体的 entity_id，供服务按 entity_id 反查配置项：
@@ -127,7 +108,6 @@ class TVMediaPlayer(MediaPlayerEntity):
         self.hass.data[DOMAIN][self._entry.entry_id][
             "media_player_entity"
         ] = self
-        self.hass.loop.create_task(self._async_ensure_apps_dashboard_card())
 
     async def async_will_remove_from_hass(self) -> None:
         """实体移除时注销回调、清理登记信息.
@@ -166,9 +146,7 @@ class TVMediaPlayer(MediaPlayerEntity):
     def _handle_apps_updated(self) -> None:
         """AppListManager 通知应用列表变化时的回调（在事件循环中同步执行）.
 
-        这里是应用增删的唯一汇聚点：更新 source_list + 实体状态，
-        再把仪表盘宫格重写一次。Lovelace 存储的 async_save 会广播
-        lovelace_updated，前端收到后自动重拉配置，因此不需要手动刷新页面。
+        更新 source_list 和实体状态，前端据此刷新宫格，不触碰仪表盘配置。
         """
         apps = self._current_apps()
         packages = {app["package"] for app in apps}
@@ -187,13 +165,6 @@ class TVMediaPlayer(MediaPlayerEntity):
 
         self._attr_source_list = self._current_source_list()
         self.async_write_ha_state()
-        if self._entry.data.get(CONF_ADD_TO_DASHBOARD, False):
-            self.hass.async_create_task(self._async_refresh_apps_dashboard())
-            # 确保遥控器卡片已拿到 media_player 实体 ID，前端才能渲染应用列表
-            if not self._remote_card_patched:
-                self.hass.async_create_task(
-                    self._async_patch_remote_card()
-                )
 
     @property
     def extra_state_attributes(self) -> dict:
@@ -212,6 +183,8 @@ class TVMediaPlayer(MediaPlayerEntity):
             apps_source = "tv"
         remote = self._remote_entity()
         return {
+            # 自有公开状态属性用于前端关联同电视的实体，不能假设两者的 ID 后缀相同。
+            "remote_entity_id": remote.entity_id if remote is not None else None,
             # 连接状态细分（online / auth_failed / tls_failed / service_down /
             # unreachable / unknown）：本实体始终可用，可作为连接状态的载体，
             # 前端卡片据此选择离线提示文案。remote 实体离线时状态为
@@ -237,84 +210,6 @@ class TVMediaPlayer(MediaPlayerEntity):
                 for app in apps
             ],
         }
-
-    # ────────────────────────── 仪表盘应用宫格 ──────────────────────────
-
-    async def _async_ensure_apps_dashboard_card(self) -> None:
-        """首次加载时清理旧版原生应用宫格，并补写 JS 卡片需要的 media_player."""
-        entry_data = self.hass.data[DOMAIN][self._entry.entry_id]
-        if entry_data.get("apps_dashboard_created"):
-            return
-
-        # 等遥控器卡片先落盘
-        await asyncio.sleep(5)
-
-        if not self._entry.data.get(CONF_ADD_TO_DASHBOARD, False):
-            _LOGGER.info(
-                "[Dashboard] 用户选择不添加 %s 的应用卡片", self.entity_id
-            )
-            entry_data["apps_dashboard_created"] = True
-            return
-
-        # 应用列表通常晚于实体创建（要等 MQTT 建连 + getapps 往返），
-        # 先主动催一次，让前端一加载就有数据
-        if self._app_manager is not None and not self._app_manager.has_apps:
-            await self._app_manager.async_request_apps(
-                attempts=1, timeout=APP_LIST_TIMEOUT
-            )
-
-        for attempt in range(3):
-            _LOGGER.info(
-                "[Dashboard] 第 %s 次清理 %s 的旧版应用宫格", attempt + 1, self.entity_id
-            )
-            if await self._async_write_apps_section():
-                entry_data["apps_dashboard_created"] = True
-                # 把 media_player 实体 ID 回填到遥控器卡片，前端才能展示应用列表
-                await async_patch_remote_card_media_player(
-                    self.hass, self._entry, self.entity_id,
-                    remote_entity_id=entry_data.get("remote_entity_id"),
-                )
-                return
-            _LOGGER.warning("[Dashboard] 本次清理旧版应用宫格失败，10 秒后重试")
-            await asyncio.sleep(10)
-
-        _LOGGER.warning(
-            "[Dashboard] 为 %s 清理旧版应用宫格最终失败", self.entity_id
-        )
-
-    async def _async_patch_remote_card(self) -> None:
-        """把 media_player 实体 ID 回填到遥控器卡片配置."""
-        entry_data = self.hass.data[DOMAIN][self._entry.entry_id]
-        patched = await async_patch_remote_card_media_player(
-            self.hass,
-            self._entry,
-            self.entity_id,
-            remote_entity_id=entry_data.get("remote_entity_id"),
-        )
-        if patched:
-            self._remote_card_patched = True
-
-    async def _async_refresh_apps_dashboard(self) -> None:
-        """应用列表变化时无需再写原生宫格；若旧 section 仍存在则清理."""
-        if self._apps_signature() == self._apps_dashboard_signature:
-            return
-        _LOGGER.info(
-            "[Dashboard] 应用列表变化，检查 %s 的旧版应用宫格", self.entity_id
-        )
-        if not await self._async_write_apps_section():
-            _LOGGER.warning(
-                "[Dashboard] 清理 %s 的旧版应用宫格失败，下次列表变化再试", self.entity_id
-            )
-
-    async def _async_write_apps_section(self) -> bool:
-        """清理旧版原生应用宫格 section（应用列表现在由前端 JS 卡片渲染）."""
-        try:
-            await async_delete_apps_dashboard_card(self.hass, self.entity_id)
-            self._apps_dashboard_signature = self._apps_signature()
-            return True
-        except Exception as exc:  # noqa: BLE001
-            _LOGGER.warning("[Dashboard] 清理旧版应用宫格失败: %s", exc)
-            return False
 
     # ────────────────────────── 实体属性 ──────────────────────────
 

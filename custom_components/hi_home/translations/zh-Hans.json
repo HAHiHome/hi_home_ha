@@ -4,9 +4,10 @@
     "step": {
       "select_device": {
         "title": "选择电视",
-        "description": "已自动发现支持 HiHome 的电视，请选择要添加的设备，或在下拉中选择「手动输入 IP 地址」添加未自动发现的电视。{bound_section}",
+        "description": "已自动发现支持 HiHome 的电视，请从下方列表选择要添加的设备。{bound_section}",
         "data": {
-          "device": "电视"
+          "device": "已发现的电视",
+          "host": "手动输入 IP 地址（可选）"
         }
       },
       "manual_ip": {
@@ -18,22 +19,16 @@
       },
       "pin": {
         "title": "输入 PIN 码",
-        "description": "请在电视上打开「Hi投屏」，选择HomeAssistant卡片查看 PIN 码后输入。",
+        "description": "请在电视上打开「Hi投屏」，选择 HomeAssistant 卡片查看 PIN 码后输入。绑定完成后，请在仪表盘的卡片选择器手动添加「HiHome 遥控器」。",
         "data": {
           "pin": "电视端 PIN 码"
-        }
-      },
-      "dashboard": {
-        "title": "选择仪表盘",
-        "description": "请选择遥控器卡片的放置位置：\n\n- **{own_action}**：{own_hint}。\n- **其他仪表盘**：写入该仪表盘的第一个标签页，没有标签页时自动新建。\n- **跳过**：只绑定电视，不添加卡片。",
-        "data": {
-          "dashboard_choice": "\u200b"
         }
       }
     },
     "error": {
       "invalid_pin": "PIN 码不正确，请重新输入。",
       "already_bound": "该电视已绑定，如需重新绑定请先删除已有条目。",
+      "no_selection": "请选择一台已发现的电视，或在「手动输入 IP 地址」中填写 IP 地址。",
       "cannot_connect": "无法连接该 IP 上的 HiHome 服务，请确认 IP 地址正确且电视端服务已运行。",
       "device_id_unavailable": "已连接到该 IP，但电视未返回设备标识。请确认电视与 Home Assistant 处于同一局域网后重试。"
     },
@@ -44,6 +39,11 @@
       "not_supported": "该电视未在广播的端口上提供 HiHome 服务。",
       "device_updated": "设备绑定成功：{name} 此前已绑定，已将地址更新为 {host}，正在重新连接。",
       "device_already_bound": "当前已绑定 {name}，无需重复添加。"
+    }
+  },
+  "selector": {
+    "manual_ip_hint": {
+      "value": "如未找到想连接的电视，可通过输入电视的 IP 地址来完成绑定。"
     }
   },
   "services": {

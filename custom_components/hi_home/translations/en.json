@@ -4,9 +4,10 @@
     "step": {
       "select_device": {
         "title": "Select TV",
-        "description": "TVs that support HiHome were discovered automatically. Select the device you want to add, or choose \"Enter IP address manually\" to add a TV that was not discovered automatically.{bound_section}",
+        "description": "TVs that support HiHome were discovered automatically. Select the device you want to add from the list below.{bound_section}",
         "data": {
-          "device": "TV"
+          "device": "Discovered TVs",
+          "host": "Enter IP address manually (optional)"
         }
       },
       "manual_ip": {
@@ -18,22 +19,16 @@
       },
       "pin": {
         "title": "Enter PIN",
-        "description": "Open the \"Hi投屏\" app on your TV, select the HomeAssistant card, and enter the PIN shown there.",
+        "description": "Open the \"Hi投屏\" app on your TV, select the HomeAssistant card, and enter the PIN shown there. After binding, add the HiHome remote card manually from the dashboard card picker.",
         "data": {
           "pin": "TV PIN"
-        }
-      },
-      "dashboard": {
-        "title": "Select dashboard",
-        "description": "Choose where to place the remote card:\n\n- **{own_action}**: {own_hint}.\n- **Another dashboard**: written to that dashboard's first tab, and a tab is created automatically when there is none.\n- **Skip**: bind the TV only, without adding a card.",
-        "data": {
-          "dashboard_choice": "\u200b"
         }
       }
     },
     "error": {
       "invalid_pin": "The PIN is incorrect. Please enter it again.",
       "already_bound": "This TV is already bound. Remove the existing entry first if you want to bind it again.",
+      "no_selection": "Select a discovered TV, or enter a TV IP address under \"Enter IP address manually\".",
       "cannot_connect": "Cannot connect to the HiHome service on this IP. Make sure the IP address is correct and the service is running on the TV.",
       "device_id_unavailable": "Connected to this IP, but the TV did not return a device identifier. Make sure the TV and Home Assistant are on the same local network, then try again."
     },
@@ -44,6 +39,11 @@
       "not_supported": "This TV does not provide the HiHome service on the broadcast port.",
       "device_updated": "Device bound: {name} was already bound, and its address has been updated to {host}. Reconnecting.",
       "device_already_bound": "Currently bound: {name}. No need to add it again."
+    }
+  },
+  "selector": {
+    "manual_ip_hint": {
+      "value": "If your TV is not listed, enter its IP address to complete setup."
     }
   },
   "services": {

@@ -1,15 +1,16 @@
 # HiHome (hi_home)
 
-Home Assistant custom integration for TVs running the HomeLink service: automatic LAN discovery, PIN-based pairing, MQTT over TLS remote control, app launcher, and one-click remote card setup on your dashboard.
+Home Assistant custom integration for TVs running the HomeLink service: automatic LAN discovery, PIN-based pairing, MQTT over TLS remote control, app launcher, and an automatically loaded remote card with a post-binding notification guiding manual addition.
 
-把运行 **HomeLink** 服务的电视接入 Home Assistant 的自定义集成：局域网自动发现、PIN 码安全配对、MQTT over TLS 加密遥控、真实应用列表与启动，并可一键把遥控器卡片写入你的仪表盘。
+把运行 **HomeLink** 服务的电视接入 Home Assistant 的自定义集成：局域网自动发现、PIN 码安全配对、MQTT over TLS 加密遥控、真实应用列表与启动，并在绑定完成后通过通知提示用户从卡片选择器手动添加「HiHome 遥控器」；不会自动修改用户仪表盘。
 
 ## 功能特性
 
 - **自动发现**：自动扫描局域网内运行 HomeLink 的电视，无需手动填写 IP；未广播或扫描不到时可手动输入 IP 继续绑定
 - **安全配对**：在电视端查看 PIN 码即可完成绑定，配对后通信自动加密
 - **遥控实体（remote）**：提供遥控实体，显示连接状态，断线自动重连
-- **遥控器卡片**：绑定时可一键生成遥控器页面（原生卡片，无需安装额外前端资源）
+- **遥控器卡片**：集成自动加载自定义卡片模块，无需手动配置资源；绑定完成后通过 Home Assistant 通知提示前往仪表盘卡片选择器手动添加 **HiHome 遥控器**，不会自动改动仪表盘
+- **图标隐私**：应用图标存储在私有缓存中，只有登录后才能读取；素材不再复制到用户的 `www` 目录
 - **媒体播放器实体（media_player）**：展示电视真实应用列表，可直接选应用启动；电视离线时显示上次缓存的列表
 - **三个服务**：`send_command`（发送按键）、`launch_app`（启动应用）、`refresh_apps`（刷新应用列表），详见下文「服务说明」
 
@@ -39,10 +40,42 @@ Home Assistant custom integration for TVs running the HomeLink service: automati
 1. 设置 → 设备与服务 → 添加集成 → 搜索 **HiHome**
 2. 等待自动扫描（约 5 秒），在列表中选中要添加的电视
 3. 在电视端打开「Hi投屏」应用，选择 **HomeAssistant** 卡片，查看 PIN 码并填入表单
-4. 选择遥控器卡片的放置位置：**新建独立仪表盘**（默认，为这台电视创建专属盘）、**其他仪表盘**（写入其第一个标签页）、或**跳过**
-5. 完成绑定后，仪表盘中即可看到遥控器；相关实体可在自动化中使用
+4. 完成绑定，相关实体可在自动化中使用。绑定不会修改仪表盘，完成后会收到一条 Home Assistant 通知，提示前往仪表盘卡片选择器手动添加 **HiHome 遥控器**
+5. 按下一节步骤添加遥控器卡片
 
 绑定后大约 5~10 秒，电视会自动同步应用列表，媒体播放器实体与仪表盘中的应用宫格随之刷新。
+
+## 添加遥控器卡片
+
+1. 安装或升级后重启 Home Assistant，再刷新浏览器页面。集成会自动加载 HiHome 卡片模块，无需开启高级模式、手动添加资源或填写 YAML
+2. 打开要添加遥控器的仪表盘，点击右上角编辑 → 添加卡片
+3. 在卡片选择器中搜索或选择 **HiHome 遥控器**
+4. 在图形化配置的下拉框中选择刚绑定的电视并保存，无需手写实体 ID；卡片内显示电视名称，始终保留「遥控器 / 应用」页签；暂无应用时显示中文提示，收到列表后自动恢复宫格
+
+原 **HiHome 添加遥控器分区** 卡片已从卡片选择器移除；若旧仪表盘中还保存了它，请手动删除该卡片，不影响已有的 HiHome 遥控器卡片。
+
+模块自动加载不等于自动添加卡片。设备页的系统「添加到仪表盘」仍生成 HA 默认卡片；要使用自定义遥控器，请从卡片选择器手动选择 **HiHome 遥控器**。集成不会创建、修改或删除用户的仪表盘与卡片。
+
+也可直接手动添加卡片：
+
+```yaml
+type: custom:hi_home-remote
+entity: remote.your_tv
+media_player: media_player.your_tv
+```
+
+优先通过 UI 下拉框选择电视，集成会自动填入 `entity` 与 `media_player`。手工 YAML 也可只填 `entity`，卡片会尝试通过同电视的公开状态关联媒体实体，兼容实体分别改名。标题优先使用可选 `title`，未指定时使用关联实体的显示名称。
+
+卡片始终限制在自身分区内；已移除全视图覆盖，旧 `full_bleed` 配置会被忽略，不再查找或操作 HA 内部视图容器。
+
+### 从旧版升级
+
+- 已有仪表盘及卡片全部保留，不会自动迁移、替换或删除；旧版手动添加的「HiHome 添加遥控器分区」卡片已不再注册，请手动删除该过期卡片
+- 旧版手动添加的 HiHome JS 资源不会被自动修改；无需再次添加。确认自动加载正常后，可在 HA 的资源设置中自行移除对应 HiHome 资源，保留其他资源
+- 模块通过官方 `frontend.add_extra_js_url()` 加载；不会写入 Lovelace 资源集合。某台电视卸载不会移除共享模块，避免影响其他电视的卡片
+- 老缓存中应用名仍可恢复；旧 `/local/` 图标 URL 不再使用，电视再次回推图标后自动保存到 `.storage/hi_home/icons/<设备哈希>/`
+- **旧版遗留的 `www/hi_home/apps` 文件仍可能被未登录访问。**请先备份并核对该目录，确认都是旧集成生成的图标后手动清理；新版不会自动删除用户目录中的文件
+- 旧版孤儿仪表盘文件不再由集成直接改写，若存在空白视图，请通过 HA 编辑界面恢复
 
 ## 常见问题
 
@@ -54,6 +87,7 @@ Home Assistant custom integration for TVs running the HomeLink service: automati
 | PIN 码验证失败               | 回到电视端「Hi投屏」应用，选择 HomeAssistant 卡片重新查看 PIN 码后再试                                                                                           |
 | 该电视已绑定、无法再次添加   | 已绑定的电视不会出现在可选列表里（会转入手动输入 IP 表单并列出已绑定设备）；如需重新绑定，先在「设置 → 设备与服务」删除该条目                                   |
 | 应用列表为空或应用宫格不刷新 | 确认 MQTT 已连接；在开发者工具中调用`hi_home.refresh_apps` 手动刷新。若电视离线，会展示上一次成功获取的缓存列表，电视恢复后自动切回实时数据                      |
+| 绑定后没有看到提示或找不到卡片 | 查看 Home Assistant 右下角通知，确认已按提示手动添加；首次安装或升级后请刷新浏览器页面，让卡片模块加载后才会出现在卡片选择器。若旧仪表盘中还保留「HiHome 添加遥控器分区」卡片，请手动删除 |
 
 ## 服务说明
 
@@ -77,7 +111,7 @@ Home Assistant custom integration for TVs running the HomeLink service: automati
 
 ### `hi_home.refresh_apps`
 
-仅需 `device_id`（目标电视的 device_id 或 entity_id），重新拉取应用列表并刷新仪表盘中的应用宫格。
+仅需 `device_id`（目标电视的 device_id 或 entity_id），重新拉取应用列表并更新实体状态，前端卡片据此刷新宫格，不改写仪表盘。
 
 ## 反馈
 

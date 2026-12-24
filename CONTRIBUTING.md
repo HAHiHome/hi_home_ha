@@ -25,7 +25,7 @@ LICENSE                    # 必须是 OSI 认可、GitHub 可识别的许可证
 
 - `manifest.json` 的键顺序必须是 `domain` → `name` → 其余**字母序**，否则 hassfest 报 `Manifest keys are not sorted correctly`
 - 实现了 `async_setup` 就必须定义 `CONFIG_SCHEMA`（本集成用 `cv.config_entry_only_config_schema(DOMAIN)`）
-- 代码里用到 `hass.data["lovelace"]`，`dependencies` 必须声明 `lovelace`
+- 集成不读写、不自动修改用户仪表盘，也不操作 `hass.data["lovelace"]`、私有集合或 Lovelace 存储；遥控器卡片只能由用户在卡片选择器中手动添加
 - 翻译文案**不能出现 `<` / `>`**（hassfest 的 HTML 检查会把 `<TV name>` 之类当成标签）
 - 本集成只能有一个 `custom_components/<domain>/` 目录，全部文件必须在里面
 - HACS Action **不要加 `ignore`**：默认收录要求零 error、零 ignore
@@ -115,7 +115,7 @@ for p in sorted(pathlib.Path('custom_components/hi_home/brand').glob('*.png')):
 
 ### 3.1 常规发版（每次更新都走一遍）
 
-1. 修改 `custom_components/hi_home/manifest.json` 的 `version`（如 `1.0.0` → `1.0.1`）
+1. 修改 `custom_components/hi_home/manifest.json` 的 `version`（如 `1.0.0` → `1.0.1`），完成 3.5 的发布前验收，并在 Release notes 中写明升级注意事项
 2. 提交并推送 `main`
 3. 等两个 workflow 变绿：
    - `HACS Action`（`.github/workflows/hacs.yml`）
@@ -154,7 +154,16 @@ HACS -> Custom repositories -> `https://github.com/HAHiHome/hi_home_ha` -> categ
 ### Requirements
 - The TV runs the HomeLink service and is on the same LAN as Home Assistant
 - UDP 5353 multicast allowed (Docker users need host networking)
+
+### 升级注意事项
+- 旧版 `config/www/hi_home/apps` 图标可能仍可被未登录访问；先备份并核对，只人工清理确认属于旧集成的文件，新版不自动删除用户目录
+- 绑定仅创建实体和凭据，不会读写或自动修改仪表盘；绑定成功后通过 Home Assistant 通知提示用户从卡片选择器手动添加 **HiHome 遥控器**
+- 卡片模块自动加载，无需手动添加资源；安装或升级后重启 HA 并刷新浏览器，再从仪表盘卡片选择器手动添加 **HiHome 遥控器**
+- 旧版「HiHome 添加遥控器分区」卡片已从选择器移除，若旧仪表盘中保存过该卡片，请手动删除
+- 已移除全视图覆盖，旧 `full_bleed` 配置被忽略；其他分区不会被遥控器背景覆盖
 ```
+
+按实际发布版本更新以上说明；代码已移除 `full_bleed` 的内部 DOM 依赖，但模块自动加载及卡片渲染仍需真实 HA 验收，不得把本地隔离测试写成实机通过。
 
 ### 3.3 发版后核对
 
@@ -164,13 +173,33 @@ git ls-remote --tags origin                      # 应出现 refs/tags/<version>
 git show <version>:custom_components/hi_home/manifest.json | grep version
 ```
 
-三条必须一致：远端 tag 存在、tag 指向最新提交、tag 内 `version` 与 tag 名对应。
+三条必须一致：远端 tag 存在、tag 指向通过两个 CI 且完成验收的发布提交、tag 内 `version` 与 tag 名对应。
 
 ### 3.4 版本号与 tag 约定
 
 - `manifest.json` 的 `version` 是 HACS 判断"是否有更新"的依据，Release tag 必须与之一致
 - tag 风格（`1.0.0` 或 `v1.0.0`）任选，但**必须长期统一**，HACS 两种都能解析
 - 只有 tag、没有 Release：HACS 会退化为用默认分支 commit 短哈希当版本，收录检查的 `Check releases` 也会失败
+
+### 3.5 发布前验收与升级注意事项
+
+逐项记录目标 HA 版本、待发布提交、测试结果和证据；以下清单是验收要求，不表示已经通过。
+
+| 检查项 | 发布前验收 | 限制与注意事项 |
+|---|---|---|
+| 自带静态素材 | 在真实 HA 不手动添加资源，重启并刷新浏览器；确认自动加载 `/hi_home_static/hi_home.js?v=<内容版本>`，只有 HiHome 遥控器卡片出现在选择器中，`/hi_home_images/remote/` 素材加载成功 | Python 仅调用官方 `frontend.add_extra_js_url()`；不写 Lovelace 资源集合或用户 `www`；仅暴露 `frontend/` 和 `images/`，不得暴露组件根目录或证书 |
+| 应用图标鉴权 | 确认图标写入 `.storage/hi_home/icons`；登录后可读取有效图标，未登录直接请求 `/api/hi_home/icons/...` 被拒绝（401）；旧 `/local/` URL 不再复用 | 本地替身测试不能证明真实 HA 的 HTTP 鉴权已经生效 |
+| 旧版公开图标 | 升级前备份并核对旧 `config/www/hi_home/apps`，确认哪些文件由旧集成生成；人工清理后确认对应旧 URL 不再可访问 | 新代码不再写入 `www` 不代表旧文件已消失；禁止整目录盲删或由集成自动删除用户文件 |
+| 绑定后提示与手动添加卡片 | 新绑定成功后创建一条持久通知，提示前往仪表盘卡片选择器手动添加 **HiHome 遥控器**；对比绑定前后配置，确认集成未修改任何仪表盘或卡片 | 仅调用 Home Assistant 通知，不读写 Lovelace、不自动创建分区；失败、重复绑定、重载、重启均不发送新通知；`manifest.json` 不再声明 `lovelace` / `websocket_api`；旧添加助手卡片不注册 |
+| 电视标题与应用入口 | 确认卡片显示电视名称；两种页签始终可见；空列表显示中文提示，收到应用后自动恢复宫格；分别改名两种实体后仍关联正确电视 | 只在自有卡片内显示标题，不改用户已有分区标题；通过自有公开状态属性 `remote_entity_id` 关联，不读取 HA 内部注册表；应用名称变化应局部刷新 |
+| 卡片范围与旧 `full_bleed` | 在包含其他卡片的视图中验证遥控器局限于自身分区；旧配置仍有 `full_bleed: true` 时也不遮挡其他卡片 | 全视图覆盖、内部视图容器查找及其 ResizeObserver 已删除；不修改用户旧 YAML，旧开关被忽略 |
+| 文件系统操作 | 证书检查、SSL 构建、图标读写和路径检查在线程池执行；真实 HA 运行时检查日志，无相关阻塞 I/O 告警 | 不恢复旧孤儿仪表盘文件迁移、后台扫盘或清理用户 section 的逻辑 |
+
+本次本地核验记录：源码版本为 `1.0.1`，81 条业务测试、17 条前端测试及 `git diff --check` 通过。业务测试中也会调用前端套件，不能把两组数量当作互不重复的测试总数；以后发版须重新运行并更新记录。本地通过不代表真实 HA、电视、HTTP 鉴权、HACS / Hassfest CI 或 GitHub Release 已完成。
+
+自动加载的额外验收：模块读取和内容版本计算在线程池执行；并发启动/多设备加载只注册一次；失败后可重试；卸载一台电视不移除共享模块。旧手动 HiHome 资源不得自动删改，应测试旧资源与自动入口共存时卡片不重复注册。资源 URL 可访问不等于模块已执行，必须确认浏览器请求和 `customElements.get("hi_home-remote")` 正常、`customElements.get("hi_home-dashboard-setup")` 未注册，且卡片选择器不再列出旧添加助手；安全模式不作为自定义模块加载验收环境。
+
+发布判定：完成上述验收并如实说明剩余风险 → 提交并推送 → 等待同一发布提交的两个 CI 全绿 → 创建完整 Release → 核对 tag / 版本 / 提交。测试后若又修改源码，应重新验收和运行 CI。
 
 ---
 
@@ -193,7 +222,7 @@ git show <version>:custom_components/hi_home/manifest.json | grep version
 | 5 | 模板 Links 段三个 `<>` 必须换成真实链接 | 按模板原文 “it will be closed” 处理 |
 | 6 | 标题固定为 `Adds new integration [HAHiHome/hi_home_ha]` | 维护者需手工改标题，白白多一轮来回 |
 | 7 | 模板 6 条 checklist 全部勾成 `[x]` | 模板原文会关闭 |
-| 8 | 不请求 review、不点 Convert to draft、不点 Update branch | 前者 PR 被关，后者被无视或产生多余 merge commit |
+| 8 | 未经维护者明确要求，不主动请求 review 或 @ 催审；不点 Convert to draft、不点 Update branch（复审例外见 4.10） | 催审违反模板要求；后两者会被忽视或产生多余 merge commit |
 
 #### 网址对照表
 
@@ -336,7 +365,7 @@ print('排序违规:', len(bad), bad[:5])
 
 | 行为 | 后果 |
 |---|---|
-| 请求 review / @ 维护者 | 模板原话：`DO NOT REQUEST REVIEWS, THAT IS JUST RUDE`，PR 会被关闭 |
+| 未经维护者明确要求，请求 review / @ 催审 | 模板原话：`DO NOT REQUEST REVIEWS, THAT IS JUST RUDE`；维护者明确要求整改后重新请求 review 时，按 4.10 执行 |
 | 提交前 checklist 没勾完 | 模板原话会关闭 |
 | Links 段留 `<>` | 会被关闭 |
 | 点 `Convert to draft` | draft PR 会被忽略，不进审核队列 |
@@ -347,6 +376,17 @@ print('排序违规:', len(bad), bad[:5])
 PR 排队可能数月；若被标记为 draft，按要求修完再点 ready for review。被合并后不必再次申请，后续发版走 GitHub Release 自动更新。
 
 审核会重跑的检查：brands、core domain conflict、manifest、hacs-validation、HACS manifest、archived、releases、owner、**license**、repository（description / issues / topics）。
+
+### 4.10 收到修改要求后的复审
+
+[PR #16177](https://github.com/hacs/default/pull/16177) 的维护者已明确要求：解决问题后发布新 Release，再重新请求 review。这是 4.0 / 4.8 默认禁止主动催审的例外，不适用于其他未获明确指示的 PR。
+
+1. 按 3.5 核验静态素材、私有图标、手动添加卡片提示及线程池 I/O；明确列出旧 `www` 图标的处理结果、自动模块加载与旧 `full_bleed` 兼容的验收结果
+2. 完成真实 HA 验收，提交并推送修复；等待同一发布提交的 HACS Action 和 Hassfest 全绿后，发布包含修复的新完整 Release
+3. 更新原 PR 的 Release 链接及两次成功 Action 的链接；逐条说明四项审核意见对应的改动与验证证据，未验收项不得声称通过
+4. 按维护者指示在原 PR 重新请求 review；不要关闭重开以刷新队列，不要额外 @ 催促
+
+本地修改、版本号更新或测试通过均不能替代新 Release。未提交、未发布、未实机验收的状态必须单独记录；维护此文档不代表已执行部署、提交、发布或请求 review。
 
 ---
 
@@ -373,7 +413,7 @@ PR 排队可能数月；若被标记为 draft，按要求修完再点 ready for 
 
 - `strings.json` 是**英文基准**，所有 key 以它为准
 - `translations/en.json` 必须与 `strings.json` 内容完全一致
-- `translations/zh-Hans.json` 覆盖同样 key 集合，**占位符（如 `{bound_section}`、`{own_action}`）必须逐字一致**
+- `translations/zh-Hans.json` 覆盖同样 key 集合，**占位符（如 `{bound_section}`、`{context_section}`）必须逐字一致**
 - 占位符由 Python 侧 `description_placeholders` 传入，改动前先读 `config_flow.py` 确认实际传参名，避免"文案里有、代码里没有"
 - 修改任何一份翻译文件前**先重读三份文件的当前内容**，不要基于上一轮的记忆改（跨轮改文案最容易出现 key/占位符漂移）
 
