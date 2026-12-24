@@ -188,6 +188,13 @@ class TVControlConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             },
         )
 
+    def _manual_ip_hint(self) -> str:
+        """手动输入 IP 提示文案：按 HA 当前语言选择中英文."""
+        language = str(getattr(getattr(self.hass, "config", None), "language", "") or "")
+        if language.lower().startswith("zh"):
+            return "如未找到想连接的电视，可通过输入电视的 IP 地址来完成绑定。"
+        return "If your TV is not listed, enter its IP address to complete setup."
+
     def _async_show_select_device_form(
         self,
         errors: dict | None = None,
@@ -214,11 +221,11 @@ class TVControlConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 # 静态提示行：constant 选择器直接渲染正文，
                 # 让提示以与「已发现的电视」同等的字段标签样式展示在 IP 输入框上方
                 # （HA 文本框的 label 只能显示在输入框内，data_description 只能渲染在框下）。
+                # 文案直接随 label 下发：hassfest 的 selector 翻译结构不接受 value 键。
                 vol.Optional("ip_hint"): selector.ConstantSelector(
                     selector.ConstantSelectorConfig(
                         value="",
-                        translation_key="manual_ip_hint",
-                        label="If your TV is not listed, enter its IP address to complete setup.",
+                        label=self._manual_ip_hint(),
                     )
                 ),
                 vol.Optional(CONF_HOST): str,
