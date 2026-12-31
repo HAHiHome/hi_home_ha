@@ -362,7 +362,7 @@ class TVRemote(RemoteEntity):
         """周期性重连协程，直到连接恢复为止.
 
         循环逻辑：
-          1. 主动 mDNS 扫描，找到电视当前 IP；若与配置项不同则更新 host 并触发 HA 重载。
+          1. 主动 mDNS 扫描，找到电视当前 IP；若与配置项不同则更新 host 并显式请求 HA 重载。
           2. 尝试连接当前 host，成功则更新为 online 并退出循环。
           3. 失败则按指数退避等待，或被断开事件 / broker 恢复信号唤醒。
 
@@ -370,7 +370,7 @@ class TVRemote(RemoteEntity):
           - 连接成功（return）。
           - Task 被外部 cancel（CancelledError → return）。
           - _mqtt_client.connected 变为 True（while 条件不满足，正常退出）。
-          - mDNS 发现新 IP 并更新 config entry（HA 会卸载本实体并重新加载）。
+          - mDNS 发现新 IP 并更新 config entry，同时调度条目重载（HA 卸载本实体后重新加载）。
         """
         attempt = 0
         event = self._reconnect_event
@@ -396,7 +396,12 @@ class TVRemote(RemoteEntity):
                         self._entry,
                         data={**self._entry.data, CONF_HOST: new_host},
                     )
-                    return  # config entry 更新后 HA 会重载该条目，新实体用新 IP 连接
+                    # async_update_entry 本身不会触发重载，必须显式调度，
+                    # 否则本循环已退出而 MQTT 客户端仍持有旧地址。
+                    self.hass.config_entries.async_schedule_reload(
+                        self._entry.entry_id
+                    )
+                    return  # 条目重载会卸载本实体，新实体用新 IP 连接
 
                 _LOGGER.info(
                     "Attempting reconnect to TV MQTT broker at %s:%s for %s",

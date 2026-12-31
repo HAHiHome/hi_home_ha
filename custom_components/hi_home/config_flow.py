@@ -161,8 +161,8 @@ class TVControlConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """电视已绑定：把本次验证通过的 IP/端口写回旧条目并结束流程.
 
         电视重新拿到的 IP 变了（DHCP 换址、切网），用户按旧习惯重新走一遍
-        绑定流程时，不应产生第二条重复条目 —— 直接就地更新地址。HA 检测到
-        条目数据变化后会重载该集成，遥控实体立即用新地址重连，无需等重连轮询。
+        绑定流程时，不应产生第二条重复条目 —— 直接就地更新地址并显式请求
+        HA 重载该条目，遥控实体立即用新地址重连，无需等重连轮询。
         """
         old_host = entry.data.get(CONF_HOST)
         old_port = entry.data.get(CONF_PORT)
@@ -173,6 +173,9 @@ class TVControlConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 entry,
                 data={**entry.data, CONF_HOST: self._host, CONF_PORT: self._port},
             )
+            # async_update_entry 不会自动重载条目，需显式调度，
+            # 让运行中的客户端立即改用新地址重连。
+            self.hass.config_entries.async_schedule_reload(entry.entry_id)
             _LOGGER.warning(
                 "[绑定] 电视 %s 已绑定，更新地址 %s:%s -> %s:%s 并触发重载",
                 entry.title, old_host, old_port, self._host, self._port,

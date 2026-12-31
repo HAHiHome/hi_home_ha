@@ -14,11 +14,16 @@ Home Assistant custom integration for TVs running the HomeLink service: automati
 - **媒体播放器实体（media_player）**：展示电视真实应用列表，可直接选应用启动；电视离线时显示上次缓存的列表
 - **三个服务**：`send_command`（发送按键）、`launch_app`（启动应用）、`refresh_apps`（刷新应用列表），详见下文「服务说明」
 
+> Requires the HomeLink TV app **1.00.00.026.0** or newer (minimum supported and verified version). The matching TV APK is publicly available in this repository's [release 1.0.3 assets](https://github.com/HAHiHome/hi_home_ha/releases/download/1.0.3/HomeLink-1.00.00.026.0.apk).
+
 ## 环境要求
 
 - Home Assistant（Home Assistant OS / Supervised / Container 均可）
 - 电视与 Home Assistant 在**同一局域网**（网络需允许 UDP 5353 多播；Docker 用户请使用 host 网络模式）
-- 电视端已安装并运行 HomeLink 应用
+- 电视端已安装并运行 **HomeLink** 服务，版本 **不低于 1.00.00.026.0**（最低支持并验证的公开版本；电视端应用显示为 **HiHome**，也可从「Hi投屏」的 **HomeAssistant** 卡片进入）
+  - 该版本使用本集成所需的 `/hi_home_ha/...` MQTT topic；旧版本仍使用旧 topic，可能表现为能发现电视、能通过 PIN 绑定，但按键和应用列表均无响应
+  - **获取方式**：从本仓库 Release 公开下载 [HomeLink-1.00.00.026.0.apk](https://github.com/HAHiHome/hi_home_ha/releases/download/1.0.3/HomeLink-1.00.00.026.0.apk)，在电视上安装或更新后打开
+  - **支持范围**：面向海信 Android 电视（Android 7.0 / API 24 及以上）；目前实机验证为中国大陆地区的海信 Android 电视（mDNS 上报型号 `VIDAA_TV`）。其它海信 Android 型号与地区未验证；非 Android 电视、其它品牌电视或不允许安装该应用的固件不支持
 
 ## 安装
 
@@ -85,6 +90,7 @@ media_player: media_player.your_tv
 | 扫描不到电视（5 秒内无响应） | 电视端只在 HomeLink 服务运行后才对外广播；确认电视已开机、HomeLink 已打开，且 HA 与电视同网段、允许 UDP 5353 多播（Docker 需 host 网络；诊断时可核对 mDNS 服务） |
 | 发现到设备但提示不可用       | 该设备广播的端口没有在监听，可用`nc -zv <电视IP> 37771` 验证；全部设备都不可达时会转入手动输入 IP                                                                |
 | PIN 码验证失败               | 回到电视端「Hi投屏」应用，选择 HomeAssistant 卡片重新查看 PIN 码后再试                                                                                           |
+| 能完成绑定但按键、应用列表无响应 | 电视端 HomeLink 版本低于 1.00.00.026.0，仍在使用旧 MQTT topic；请按「环境要求」升级到公开提供的版本后重试                                                            |
 | 该电视已绑定、无法再次添加   | 已绑定的电视不会出现在可选列表里（会转入手动输入 IP 表单并列出已绑定设备）；如需重新绑定，先在「设置 → 设备与服务」删除该条目                                   |
 | 应用列表为空或应用宫格不刷新 | 确认 MQTT 已连接；在开发者工具中调用`hi_home.refresh_apps` 手动刷新。若电视离线，会展示上一次成功获取的缓存列表，电视恢复后自动切回实时数据                      |
 | 绑定后没有看到提示或找不到卡片 | 查看 Home Assistant 右下角通知，确认已按提示手动添加；首次安装或升级后请刷新浏览器页面，让卡片模块加载后才会出现在卡片选择器。若旧仪表盘中还保留「HiHome 添加遥控器分区」卡片，请手动删除 |
