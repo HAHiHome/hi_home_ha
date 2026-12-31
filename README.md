@@ -46,6 +46,9 @@ Home Assistant custom integration for TVs providing the HiHome service in the **
 1. 设置 → 设备与服务 → 添加集成 → 搜索 **HiHome**
 2. 等待自动扫描（约 5 秒），在列表中选中要添加的电视
 3. 在电视端进入 **我的应用 → Hi投屏 → 特色投屏 → HomeAssistant → HiHome**，查看 PIN 码并填入表单
+
+   ![电视端 Hi投屏入口：我的应用 → Hi投屏 → 特色投屏 → Home Assistant](docs/tv-entry.png)
+
 4. 完成绑定，相关实体可在自动化中使用。绑定不会修改仪表盘，完成后会收到一条 Home Assistant 通知，提示前往仪表盘卡片选择器手动添加 **HiHome 遥控器**
 5. 按下一节步骤添加遥控器卡片
 
