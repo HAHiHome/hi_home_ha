@@ -153,7 +153,7 @@ HACS -> Custom repositories -> `https://github.com/HAHiHome/hi_home_ha` -> categ
 
 ### Requirements
 - The TV's **Hi投屏** app is **5.03 or newer** and is on the same LAN as Home Assistant
-- Publicly available TV APK: https://github.com/HAHiHome/hi_home_ha/releases/download/1.0.1.1/HomeLink-1.00.00.026.0.apk
+- The TV's **Hi投屏** app is factory pre-installed and supports online self-upgrade (where supported by the TV)
 - UDP 5353 multicast allowed (Docker users need host networking)
 
 ### 升级注意事项
@@ -469,4 +469,4 @@ PR 排队可能数月；若被标记为 draft，按要求修完再点 ready for 
 > 订阅侧实际只用一条通配 `MQTT_TOPIC_UPLINK_WILDCARD = "/hi_home_ha/smart_box/#"`：既命中上面两条下行 topic，也兼容电视端带 device_id 的分段变体，同时不会收到本端自己发布的 `tv/` 子树下行 topic。
 > 所有 topic 都**不含 device_id**：Broker 内嵌在每台电视里，一条 TCP 连接天然只对应一台电视。
 > 前缀 `/hi_home_ha` 属电视端 wire contract，**HA 侧修改时必须同步电视端 HomeLink 的发布/订阅前缀**，否则指令无法路由。
-> 支持 `/hi_home_ha` 的电视端 **Hi投屏** 应用最低支持版本为 **5.03**，其公开 APK 随 [1.0.1.1 Release](https://github.com/HAHiHome/hi_home_ha/releases/download/1.0.1.1/HomeLink-1.00.00.026.0.apk) 提供。
+> 支持 `/hi_home_ha` 的电视端 **Hi投屏** 应用最低支持版本为 **5.03**（出厂自带，支持在线自升级，需要电视支持）。

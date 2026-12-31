@@ -6,7 +6,7 @@ Home Assistant custom integration for TVs providing the HiHome service in the **
 
 ## 功能特性
 
-- **自动发现**：自动扫描局域网内运行 HiHome 服务的电视（电视端 **Hi投屏** 应用内提供），无需手动填写 IP；未广播或扫描不到时可手动输入 IP 继续绑定
+- **自动发现**：自动扫描局域网内运行 HiHome 服务的电视（电视端 **Hi投屏** 应用内提供），无需手动填写 IP；未广播或扫描不到时可手动输入 IP 继续绑定，电视出厂自带Hi投屏应用，支持自升级
 - **安全配对**：在电视端查看 PIN 码即可完成绑定，配对后通信自动加密
 - **遥控实体（remote）**：提供遥控实体，显示连接状态，断线自动重连
 - **遥控器卡片**：集成自动加载自定义卡片模块，无需手动配置资源；绑定完成后通过 Home Assistant 通知提示前往仪表盘卡片选择器手动添加 **HiHome 遥控器**，不会自动改动仪表盘
@@ -14,7 +14,7 @@ Home Assistant custom integration for TVs providing the HiHome service in the **
 - **媒体播放器实体（media_player）**：展示电视真实应用列表，可直接选应用启动；电视离线时显示上次缓存的列表
 - **三个服务**：`send_command`（发送按键）、`launch_app`（启动应用）、`refresh_apps`（刷新应用列表），详见下文「服务说明」
 
-> Requires the TV's **Hi投屏** app to be **5.03** or newer (minimum supported and verified version). On the TV, open **我的应用 → Hi投屏 → 特色投屏 → HomeAssistant → HiHome** to view the PIN. Only some TV models currently provide this entry; if the entry exists, the model supports Home Assistant. The matching TV APK is publicly available in this repository's [release 1.0.1.1 assets](https://github.com/HAHiHome/hi_home_ha/releases/download/1.0.1.1/HomeLink-1.00.00.026.0.apk).
+> Requires the TV's **Hi投屏** app to be **5.03** or newer (minimum supported and verified version). On the TV, open **我的应用 → Hi投屏 → 特色投屏 → HomeAssistant → HiHome** to view the PIN. Only some TV models currently provide this entry; if the entry exists, the model supports Home Assistant. The **Hi投屏** app is pre-installed on supported TVs and supports online self-upgrade where supported by the TV.
 
 ## 环境要求
 
@@ -23,7 +23,7 @@ Home Assistant custom integration for TVs providing the HiHome service in the **
 - 电视端已安装并运行 **Hi投屏** 应用，并能找到 **我的应用 → Hi投屏 → 特色投屏 → HomeAssistant ** 入口
   - **支持范围**：目前仅部分电视支持；只要电视上存在上述入口，即表示该机型支持接入 Home Assistant；没有该入口则暂不支持
   - 电视端 **Hi投屏** 应用版本 **不低于 5.03**（最低支持并验证的公开版本）；该版本使用本集成所需的 `/hi_home_ha/...` MQTT topic
-  - **获取方式**：将电视端 **Hi投屏** 应用更新至 **5.03** 及以上；如需手动安装，可从本仓库 Release 公开下载 [HiHome 安装包 APK](https://github.com/HAHiHome/hi_home_ha/releases/download/1.0.1.1/HomeLink-1.00.00.026.0.apk)，在电视上安装或更新后打开
+  - **获取方式**：电视端 **Hi投屏** 为出厂自带应用，不支持从本地仓库下载安装；支持在线自升级（需要电视支持），请在电视上将其更新至 **5.03** 及以上
   - 面向海信 Android 电视（Android 7.0 / API 24 及以上）；目前实机验证为中国大陆地区的海信 Android 电视
 
 ## 安装
